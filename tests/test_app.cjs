@@ -33,7 +33,7 @@ function startApp() {
       }));
     },
     TextDecoder, URLSearchParams,
-  });
+  }, {filename: require('node:path').resolve('web/app.js')});
   return {get, requests};
 }
 

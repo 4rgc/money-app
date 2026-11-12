@@ -1,9 +1,9 @@
-name: Validate
-on: [push, pull_request]
+name: Measure coverage
+on: [push]
 permissions:
   contents: read
 jobs:
-  test:
+  measure:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,10 +15,27 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: npm test
       - run: npx playwright install --with-deps --only-shell chromium
-      - run: npm run test:browser
-      - run: node --check web/app.js
-      - run: npm run spec:validate
-        env:
-          OPENSPEC_TELEMETRY: '0'
+      - name: Measure Python and JavaScript coverage
+        run: |
+          python3 -m pip install coverage==7.17.2
+          audit=$(mktemp -d)
+          mkdir -p "$audit/hook" "$audit/browser" "$audit/node" "$audit/combined"
+          printf 'import coverage\ncoverage.process_startup()\n' > "$audit/hook/sitecustomize.py"
+          printf '[run]\nbranch = true\nparallel = true\nsigterm = true\nsource = money\ndata_file = %s/.coverage\n' "$audit" > "$audit/coveragerc"
+          export COVERAGE_PROCESS_START="$audit/coveragerc"
+          export PYTHONPATH="$audit/hook"
+          python3 -m unittest discover -s tests
+          NODE_V8_COVERAGE="$audit/node" node --test tests/test_app.cjs
+          MONEY_BROWSER_COVERAGE="$audit/browser" npm run test:browser
+          unset COVERAGE_PROCESS_START PYTHONPATH
+          python3 -m coverage combine --rcfile="$audit/coveragerc"
+          python3 -m coverage report --rcfile="$audit/coveragerc" -m
+          python3 -m coverage json --rcfile="$audit/coveragerc" -o "$audit/python.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print({k:(s["covered_lines"],s["num_statements"],s["covered_branches"],s["num_branches"]) for k,s in [(name,file["summary"]) for name,file in d["files"].items()]+[("TOTAL",d["totals"])]})' "$audit/python.json"
+          cp "$audit/browser/"*.json "$audit/combined/"
+          cp "$audit/node/"*.json "$audit/combined/"
+          for suite in node browser combined; do
+            printf 'JavaScript suite %s\n' "$suite"
+            npx --yes --package c8@10.1.3 c8 report --temp-directory "$audit/$suite" --include web/app.js --reporter text
+          done

@@ -6,6 +6,21 @@ const {createInterface} = require('node:readline');
 const {test: base, expect} = require('@playwright/test');
 
 const test = base.extend({
+  page: async ({page}, use) => {
+    await page.coverage.startJSCoverage({resetOnNavigation: false});
+    await use(page);
+    if (page.isClosed()) return;
+    const entries = await page.coverage.stopJSCoverage();
+    const result = entries.filter(entry => entry.url.endsWith('/app.js')).map(entry => ({
+      scriptId: '1',
+      url: require('node:url').pathToFileURL(require('node:path').resolve('web/app.js')).href,
+      functions: entry.functions,
+    }));
+    await require('node:fs/promises').writeFile(
+      require('node:path').join(process.env.MONEY_BROWSER_COVERAGE, 'coverage-' + require('node:crypto').randomUUID() + '.json'),
+      JSON.stringify({result}),
+    );
+  },
   seed: [{batches: []}, {option: true}],
   baseURL: async ({seed}, use) => {
     const directory = await mkdtemp(join(tmpdir(), 'money-browser-'));

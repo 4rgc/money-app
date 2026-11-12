@@ -1,14 +1,15 @@
 """Import, review and reporting; amounts are signed integer CAD cents."""
-import csv
 import hashlib
-import io
 import json
 import re
 import secrets
 import sqlite3
 import time
+from collections import Counter
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+
+from money.tabular import read_statement
 
 
 class ReviewConflict(ValueError):
@@ -24,6 +25,9 @@ class Ledger:
             CREATE TABLE IF NOT EXISTS imports (
                 id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL,
                 account TEXT NOT NULL, source TEXT NOT NULL, mapping TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS import_coverage (
+                import_id INTEGER PRIMARY KEY REFERENCES imports(id),
+                omitted_by_month TEXT);
             CREATE TABLE IF NOT EXISTS transactions (
                 id INTEGER PRIMARY KEY, import_id INTEGER NOT NULL REFERENCES imports(id),
                 source_row INTEGER NOT NULL, account TEXT NOT NULL, date TEXT NOT NULL,
@@ -32,6 +36,36 @@ class Ledger:
                 kind TEXT NOT NULL DEFAULT 'unreviewed',
                 irregular INTEGER NOT NULL DEFAULT 0, group_name TEXT NOT NULL DEFAULT '');
         ''')
+        self._restore_import_coverage()
+
+    def _restore_import_coverage(self):
+        legacy_imports = self.db.execute('''
+            SELECT id, source, mapping FROM imports
+            WHERE id NOT IN (SELECT import_id FROM import_coverage)
+        ''').fetchall()
+        if not legacy_imports:
+            return
+        with self.db:
+            for batch in legacy_imports:
+                try:
+                    mapping = json.loads(batch['mapping'])
+                    date_column = mapping['date']
+                    required = {date_column, mapping['description'], mapping['amount']}
+                    fields, rows = read_statement(batch['source'].removeprefix('\ufeff'), required)
+                    date_index = fields.index(date_column)
+                    omitted = Counter(
+                        datetime.strptime(values[date_index].strip(), mapping['date_format']).date().isoformat()[:7]
+                        for _, values in rows
+                    )
+                    for row in self.db.execute('SELECT date FROM transactions WHERE import_id=?', (batch['id'],)):
+                        omitted[row['date'][:7]] -= 1
+                    if any(count < 0 for count in omitted.values()):
+                        raise ValueError('Stored rows do not match the source periods.')
+                    coverage = json.dumps(dict(+omitted))
+                except (ValueError, TypeError, KeyError):
+                    # Some earlier imports used a more permissive parser.
+                    coverage = None
+                self.db.execute('INSERT OR IGNORE INTO import_coverage VALUES(?,?)', (batch['id'], coverage))
 
     def transactions(self):
         return [dict(r) for r in self.db.execute('SELECT * FROM transactions ORDER BY date DESC,id DESC')]
@@ -55,46 +89,12 @@ class Ledger:
         required = {m['date'], m['description'], m['amount']}
         if len(required) != 3:
             raise ValueError('Map date, description and amount to different columns.')
-        readers = []
-        errors = []
-        for delimiter in (',', '\t'):
-            reader = csv.reader(io.StringIO(source_text, newline=''), delimiter=delimiter, strict=True)
-            try:
-                fields = next(reader, [])
-            except csv.Error as e:
-                errors.append(e)
-                continue
-            readers.append((reader, fields))
-        candidates = [(reader, fields) for reader, fields in readers if required.issubset(fields)]
-        if len(candidates) != 1:
-            if candidates:
-                raise ValueError('Header matches both CSV and TSV. Use an unambiguous export.')
-            if errors and not any(len(fields) > 1 for _, fields in readers):
-                raise ValueError(f'Row 1: malformed CSV/TSV header ({errors[0]}).')
-            fields = max((fields for _, fields in readers), key=len, default=[])
-            raise ValueError('Column names must match the file. Available: ' + ', '.join(fields))
-        reader, fields = candidates[0]
-        if len(fields) != len(set(fields)):
-            raise ValueError('Duplicate column names; use unique headers.')
-
+        fields, records = read_statement(source_text, required)
         revision = self.account_revision(account)
         existing = {tuple(r) for r in self.db.execute(
             'SELECT date, description, amount_cents FROM transactions WHERE account=?', (account,))}
         rows = []
-        while True:
-            source_row = reader.line_num + 1
-            try:
-                values = next(reader, None)
-            except csv.Error as e:
-                raise ValueError(f'Row {source_row}: malformed CSV/TSV ({e}).') from e
-            if values is None:
-                break
-            if not values:
-                continue
-            if len(rows) >= 10_000:
-                raise ValueError('Limit is 10,000 rows per file.')
-            if len(values) != len(fields):
-                raise ValueError(f'Row {source_row}: wrong number of fields.')
+        for source_row, values in records:
             raw = dict(zip(fields, values))
             try:
                 date = datetime.strptime(raw[m['date']].strip(), m['date_format']).date().isoformat()
@@ -130,17 +130,21 @@ class Ledger:
         token = secrets.token_urlsafe(24)
         self.previews[token] = dict(rows=rows, source=source, account=account, mapping=m,
                                     digest=digest, revision=revision, created=time.monotonic())
-        return dict(token=token, rows=rows, already_imported=replay)
+        return dict(token=token, rows=[row.copy() for row in rows], already_imported=replay)
 
     def account_revision(self, account):
         return self.db.execute('SELECT max(id) FROM imports WHERE account=?', (account,)).fetchone()[0]
 
     def commit(self, token, selected):
+        if not isinstance(token, str):
+            raise ValueError('Provide a preview token.')
         p = self.previews.get(token)
         if not p or time.monotonic() - p['created'] >= 900:
             raise ValueError('Preview expired. Preview the file again.')
         if not isinstance(selected, list) or not selected or any(type(i) is not int or i < 0 or i >= len(p['rows']) for i in selected) or len(set(selected)) != len(selected):
             raise ValueError('Select valid, distinct rows.')
+        selected_rows = set(selected)
+        omitted = Counter(row['date'][:7] for index, row in enumerate(p['rows']) if index not in selected_rows)
         with self.db:
             # Check under the write lock so another app instance cannot slip a commit in.
             self.db.execute('BEGIN IMMEDIATE')
@@ -150,6 +154,7 @@ class Ledger:
                 raise ValueError('This account changed since preview. Preview the file again to review duplicates.')
             batch = self.db.execute('INSERT INTO imports(digest,account,source,mapping) VALUES(?,?,?,?)',
                 (p['digest'], p['account'], p['source'], json.dumps(p['mapping']))).lastrowid
+            self.db.execute('INSERT INTO import_coverage VALUES(?,?)', (batch, json.dumps(dict(omitted))))
             for i in selected:
                 row = p['rows'][i]
                 self.db.execute('INSERT INTO transactions(import_id,source_row,account,date,description,amount_cents) VALUES(?,?,?,?,?,?)',
@@ -174,6 +179,8 @@ class Ledger:
                     irregular=fields['irregular'], group_name=fields['group_name'].strip())
 
     def update(self, transaction_id, changes, *, expected=None):
+        if type(transaction_id) is not int or not 1 <= transaction_id <= 2**63 - 1:
+            raise ValueError('Transaction ID must be a positive integer in the supported range.')
         review = self._review_fields(changes)
         sql = 'UPDATE transactions SET kind=?,category=?,irregular=?,group_name=? WHERE id=?'
         parameters = (review['kind'], review['category'], review['irregular'], review['group_name'], transaction_id)
@@ -193,6 +200,8 @@ class Ledger:
         return self.report(month, include_irregular)['summary']
 
     def report(self, month='', include_irregular=False, only_pending=False):
+        if not isinstance(month, str) or type(include_irregular) is not bool or type(only_pending) is not bool:
+            raise ValueError('Report filters must be a month string and boolean flags.')
         if month:
             try:
                 if not re.fullmatch(r'[0-9]{4}-[0-9]{2}', month):
@@ -200,12 +209,27 @@ class Ledger:
                 datetime.strptime(month + '-01', '%Y-%m-%d')
             except ValueError as e:
                 raise ValueError('Month must be YYYY-MM.') from e
-        rows = [r for r in self.transactions() if not month or r['date'].startswith(month + '-')]
+        with self.db:
+            self.db.execute('BEGIN')
+            rows = [r for r in self.transactions() if not month or r['date'].startswith(month + '-')]
+            coverage = [row[0] for row in self.db.execute('''
+                SELECT omitted_by_month FROM imports
+                LEFT JOIN import_coverage ON imports.id = import_coverage.import_id
+            ''')]
+        omitted = 0
+        unknown = 0
+        for item in coverage:
+            if item is None:
+                unknown += 1
+            else:
+                counts = json.loads(item)
+                omitted += counts.get(month, 0) if month else sum(counts.values())
         categories = {}
         for r in rows:
             if r['kind'] == 'expense' and (include_irregular or not r['irregular']):
                 categories[r['category']] = categories.get(r['category'], 0) - r['amount_cents']
         pending = [r for r in rows if r['kind'] == 'unreviewed']
         summary = {'categories': categories, 'total_cents': sum(categories.values()),
-                   'unreviewed_count': len(pending), 'mode': 'actual'}
+                   'unreviewed_count': len(pending), 'omitted_count': omitted,
+                   'unknown_import_count': unknown, 'mode': 'actual'}
         return {'summary': summary, 'transactions': pending if only_pending else rows}

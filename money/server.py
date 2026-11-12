@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -63,12 +64,21 @@ def handler_for(ledger, origin):
                 if parsed.path == '/api/transactions':
                     return self.send(200, ledger.transactions())
                 if parsed.path in ('/api/summary', '/api/report'):
-                    q = parse_qs(parsed.query)
-                    month = q.get('month', [''])[0]
-                    include_irregular = q.get('all', ['0'])[0] == '1'
+                    keys = {'month', 'all'}
+                    if parsed.path == '/api/report':
+                        keys.add('pending')
+                    query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True,
+                                     errors='strict', max_num_fields=len(keys))
+                    if set(query) - keys or any(len(values) != 1 for values in query.values()):
+                        raise ValueError('Use each supported report filter at most once.')
+                    month = query.get('month', [''])[0]
+                    flags = {key: query.get(key, ['0'])[0] for key in keys - {'month'}}
+                    if any(value not in ('0', '1') for value in flags.values()):
+                        raise ValueError('Report flags must be 0 or 1.')
+                    include_irregular = flags['all'] == '1'
                     if parsed.path == '/api/summary':
                         return self.send(200, ledger.summary(month, include_irregular))
-                    return self.send(200, ledger.report(month, include_irregular, q.get('pending', ['0'])[0] == '1'))
+                    return self.send(200, ledger.report(month, include_irregular, flags['pending'] == '1'))
                 files = {'/': ('index.html', 'text/html; charset=utf-8'),
                          '/app.js': ('app.js', 'application/javascript'), '/style.css': ('style.css', 'text/css')}
                 if parsed.path in files:
@@ -97,20 +107,28 @@ def main():
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--db', type=Path, default=Path('data/money.db'))
     args = parser.parse_args()
+    if not 0 <= args.port <= 65535:
+        parser.error('--port must be between 0 and 65535.')
     os.umask(0o077)
-    args.db.parent.mkdir(parents=True, exist_ok=True)
-    ledger = Ledger(args.db)
-    server = HTTPServer(('127.0.0.1', args.port), BaseHTTPRequestHandler)
-    origin = f'http://127.0.0.1:{server.server_port}'
-    server.RequestHandlerClass = handler_for(ledger, origin)
-    print(f'Money app: {origin} — local only. Ctrl+C to stop.', flush=True)
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-        ledger.db.close()
+        server = HTTPServer(('127.0.0.1', args.port), BaseHTTPRequestHandler)
+    except OSError as error:
+        parser.exit(1, f'Cannot open the local listener: {error.strerror}\n')
+    with server:
+        try:
+            args.db.parent.mkdir(parents=True, exist_ok=True)
+            ledger = Ledger(args.db)
+        except (OSError, sqlite3.Error):
+            parser.exit(1, 'Cannot open the budget database. Check its path and permissions.\n')
+        origin = f'http://127.0.0.1:{server.server_port}'
+        server.RequestHandlerClass = handler_for(ledger, origin)
+        print(f'Money app: {origin} — local only. Ctrl+C to stop.', flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            ledger.db.close()
 
 
 if __name__ == '__main__':

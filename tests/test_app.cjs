@@ -179,3 +179,31 @@ test('an incomplete total links to the unreviewed transactions', async () => {
   assert.doesNotMatch(get('total-label').textContent, /INCOMPLETE/);
   assert.equal(get('review-pending').hidden, true);
 });
+
+test('failed filter refresh identifies the scope of the still-visible report', async () => {
+  const {get, requests} = startApp();
+  get('month').value = '2026-01';
+  const january = get('month').onchange();
+  requests[1].resolve(report([transaction(1, 'Food')]));
+  await january;
+  get('month').value = '2026-02';
+  get('include').checked = true;
+  const february = get('month').onchange();
+  requests[2].reject(new Error('Offline'));
+  await february;
+  assert.match(get('report-status').textContent, /Refresh failed.*2026-01, regular spending/);
+  assert.match(control(get, 0, 0).textContent, /2026-01/);
+  assert.equal(get('total').textContent, '$15.00');
+});
+
+test('skipped rows make a report incomplete even after every accepted row is reviewed', async () => {
+  const {get, requests} = startApp();
+  const partial = report([transaction(1, 'Food')]);
+  partial.summary.omitted_count = 2;
+  requests[0].resolve(partial);
+  await settle();
+  assert.match(get('total-label').textContent, /INCOMPLETE/);
+  assert.match(get('import-coverage').textContent, /2 statement row/);
+  assert.equal(get('import-coverage').hidden, false);
+  assert.equal(get('review-pending').hidden, true);
+});

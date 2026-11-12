@@ -6,6 +6,7 @@ const saving = new Set();
 const conflicts = new Set();
 const reviewActions = new Map();
 let reportGeneration = 0;
+let loadedReport;
 let importGeneration = 0;
 let preview;
 let importing = false;
@@ -45,12 +46,15 @@ function cell(row, child) {
 async function refresh({discardDraftId} = {}) {
   const generation = ++reportGeneration;
   const draftToDiscard = drafts.get(discardDraftId);
+  const month = $('month').value;
   const includeIrregular = $('include').checked;
+  const onlyPending = $('only-pending').checked;
   const filters = new URLSearchParams({
-    month: $('month').value,
-    all: includeIrregular ? '1' : '0',
-    pending: $('only-pending').checked ? '1' : '0',
+    month, all: includeIrregular ? '1' : '0', pending: onlyPending ? '1' : '0',
   });
+  $('report-status').textContent = loadedReport
+    ? 'Loading selected filters. Showing last loaded results for ' + loadedReport + '.'
+    : 'Loading report…';
   try {
     const {summary, transactions} = await api('/api/report?' + filters);
     if (generation !== reportGeneration) return;
@@ -61,18 +65,33 @@ async function refresh({discardDraftId} = {}) {
     renderSummary(summary, includeIrregular);
     reviewActions.clear();
     $('transactions').replaceChildren(...transactions.map(transactionRow));
+    loadedReport = (month || 'all dates') + ', ' + (includeIrregular ? 'all spending' : 'regular spending')
+      + ', ' + (onlyPending ? 'unreviewed transactions only' : 'all transactions');
+    $('report-data').hidden = false;
+    $('report-status').textContent = 'Showing ' + loadedReport + '.';
   } catch (error) {
-    if (generation === reportGeneration) message('Could not refresh reports. ' + error.message, true);
+    if (generation !== reportGeneration) return;
+    $('report-status').textContent = loadedReport
+      ? 'Refresh failed. Showing last loaded results for ' + loadedReport + '.'
+      : 'Report unavailable.';
+    message('Could not refresh reports. ' + error.message, true);
   }
 }
 
 function renderSummary(summary, includeIrregular) {
   $('total').textContent = cad(summary.total_cents);
   $('pending').textContent = summary.unreviewed_count;
-  const incomplete = summary.unreviewed_count > 0;
+  const omitted = summary.omitted_count ?? 0;
+  const unknown = summary.unknown_import_count ?? 0;
+  const incomplete = summary.unreviewed_count > 0 || omitted > 0 || unknown > 0;
+  const coverage = [];
+  if (omitted) coverage.push(`${omitted} statement row(s) were omitted from imports for this period.`);
+  if (unknown) coverage.push(`Coverage could not be checked for ${unknown} older import(s).`);
+  $('import-coverage').textContent = coverage.join(' ');
+  $('import-coverage').hidden = !coverage.length;
   $('total-label').textContent = (includeIrregular ? 'ALL' : 'REGULAR') + ' SPENDING · ACTUAL'
     + (incomplete ? ' · INCOMPLETE' : '');
-  $('review-pending').hidden = !incomplete;
+  $('review-pending').hidden = summary.unreviewed_count === 0;
   const categories = Object.entries(summary.categories).sort((a, b) => b[1] - a[1]);
   $('categories').replaceChildren();
   for (const [category, amount] of categories) {

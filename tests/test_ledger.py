@@ -139,3 +139,48 @@ class AccountingTests(unittest.TestCase):
     def test_invalid_month_cannot_silently_return_empty_report(self):
         with self.assertRaisesRegex(ValueError, 'YYYY-MM'):
             self.l.summary('2026-1')
+
+    def test_preview_response_cannot_change_commit(self):
+        source = 'Date,Description,Amount\n2026-01-01,Shop,-12.34\n'
+        preview = self.l.preview(source, 'Amex', {})
+        preview['rows'][0]['amount_cents'] = -999
+        preview['rows'].append(preview['rows'][0])
+        with self.assertRaisesRegex(ValueError, 'valid, distinct'):
+            self.l.commit(preview['token'], [1])
+        self.l.commit(preview['token'], [0])
+        self.assertEqual(self.l.transactions()[0]['amount_cents'], -1234)
+
+    def test_partial_import_coverage_survives_review_and_legacy_migration(self):
+        source = ('Date,Description,Amount\n2026-01-01,Shop,-20\n'
+                  '2026-01-02,Bus,-3\n2026-02-01,Shop,-50\n')
+        preview = self.l.preview(source, 'Amex', {})
+        self.l.commit(preview['token'], [0])
+        self.l.update(self.l.transactions()[0]['id'], {
+            'kind': 'expense', 'category': 'Food', 'irregular': False, 'group_name': '',
+        })
+        self.assertEqual(self.l.summary('2026-01')['unreviewed_count'], 0)
+        self.assertEqual(self.l.summary('2026-01')['omitted_count'], 1)
+        self.assertEqual(self.l.summary('2026-02')['omitted_count'], 1)
+        self.assertEqual(self.l.summary('2026-03')['omitted_count'], 0)
+        self.assertEqual(self.l.summary()['omitted_count'], 2)
+
+        # Older databases retain original statements and accepted rows, but have no coverage table.
+        self.l.db.execute('DROP TABLE import_coverage')
+        self.l.db.close()
+        self.l = Ledger(self.path)
+        self.assertEqual(self.l.summary('2026-01')['omitted_count'], 1)
+        self.assertEqual(self.l.summary()['omitted_count'], 2)
+        self.assertEqual(self.l.summary()['total_cents'], 2000)
+
+    def test_csv_rejects_bare_quotes_and_accepts_large_unmapped_field(self):
+        with self.assertRaisesRegex(ValueError, 'Row 2: malformed'):
+            self.l.preview('Date,Description,Amount\n2026-01-01,Coffee"Shop,-12.34\n', 'Amex', {})
+        memo = 'a' * 131_073
+        preview = self.l.preview(f'Date,Description,Amount,Notes\n2026-01-01,Shop,-12.34,{memo}\n', 'Amex', {})
+        self.assertEqual(preview['rows'][0]['amount_cents'], -1234)
+
+    def test_dialect_uses_records_when_both_headers_match(self):
+        source = ('Date,Description,Amount,"Notes\tDate\tDescription\tAmount\tMore"\n'
+                  '2026-01-02,Shop,-1,ok\n')
+        preview = self.l.preview(source, 'Amex', {})
+        self.assertEqual(preview['rows'][0]['amount_cents'], -100)

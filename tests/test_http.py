@@ -120,3 +120,39 @@ class HTTPTests(unittest.TestCase):
         report = json.loads(self.request('GET', '/api/report?month=2026-10')[1])
         self.assertEqual(report['summary']['categories'], {'Food': 5000})
         self.assertEqual(self.review_fields(report['transactions'][0]), saved)
+
+    def test_report_rejects_invalid_or_repeated_filters(self):
+        for query in ('all=maybe', 'pending=', 'month=2026-01&month=2026-02', 'unknown=1', 'all'):
+            with self.subTest(query=query):
+                self.assertEqual(self.request('GET', '/api/report?' + query)[0], 400)
+        self.assertEqual(self.request('GET', '/api/report?month=&all=0&pending=1')[0], 200)
+
+    def test_invalid_transaction_ids_are_rejected_without_updates(self):
+        headers = {'Content-Type': 'application/json', 'Origin': self.origin}
+        status, body = self.request('POST', '/api/preview', {
+            'source': 'Date,Description,Amount\n2025-01-01,Shop,-10\n',
+            'account': 'ID test', 'mapping': {}}, headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('POST', '/api/commit', {
+            'token': json.loads(body)['token'], 'selected': [0]}, headers)[0], 200)
+        row = json.loads(self.request('GET', '/api/report?month=2025-01')[1])['transactions'][0]
+        expected = self.review_fields(row)
+        for invalid in (True, float(row['id']), str(row['id']), 0, -1, 2**63, None, []):
+            with self.subTest(invalid=invalid):
+                status, _ = self.request('POST', '/api/update', {
+                    'id': invalid, 'expected': expected, 'changes': {**expected, 'kind': 'expense'},
+                }, headers)
+                self.assertEqual(status, 400)
+        report = json.loads(self.request('GET', '/api/report?month=2025-01')[1])
+        self.assertEqual(report['transactions'], [row])
+
+
+class StartupTests(unittest.TestCase):
+    def test_invalid_port_has_no_storage_side_effects(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / 'new-dir' / 'test.db'
+            result = subprocess.run([sys.executable, '-m', 'money.server', '--port', '65536',
+                                     '--db', str(database)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('--port must be between 0 and 65535', result.stderr)
+            self.assertFalse(database.parent.exists())

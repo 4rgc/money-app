@@ -7,7 +7,8 @@
 - [x] 1.5 Implement manual type/category/regularity/group review and regular/all actual summaries.
 - [x] 1.6 Add loopback web UI, same-origin request checks and runtime-data exclusions.
 - [x] 1.7 Complete regression, HTTP and strict OpenSpec validation.
-- [ ] 1.8 Complete browser visual/end-to-end validation on a desktop (current environment cannot launch/reach a browser).
+- [x] 1.8 Add automated Chromium tests for statement import, duplicate review and cross-tab saves.
+- [ ] 1.9 Complete visual validation on a desktop.
 
 ## 2. Bank ingestion (after foundation)
 

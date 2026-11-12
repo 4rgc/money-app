@@ -47,4 +47,6 @@ npm run spec:validate
 npm run spec:status
 ```
 
+Run the browser suite with `npx playwright install --with-deps --only-shell chromium` once, then `npm run test:browser`. The suite uses fictional statements, a temporary database, and a fresh local server for each test. CI runs it on Chromium.
+
 Codex and Claude OpenSpec workflows are included. Matt Pocock's 27 active engineering/productivity skills are vendored for Codex and linked for Claude. Source revision and file hashes: `docs/agents/matt-pocock-source.json`; license alongside it. They are repository-local skills, not installed into your personal ChatGPT skill collection. Experimental/out-of-scope upstream skills are excluded. Update deliberately from the upstream repository, retaining provenance and license; do not install a second plugin copy for the same agent.

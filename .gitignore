@@ -15,3 +15,7 @@ __pycache__/
 *.[tT][sS][vV]
 *.[pP][dD][fF]
 !/examples/sample.csv
+
+# Playwright output
+/test-results/
+/playwright-report/

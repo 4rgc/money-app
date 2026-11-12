@@ -7,9 +7,11 @@
     "start": "python3 -m money.server",
     "test": "python3 -m unittest discover -s tests -v && node --test tests/test_app.cjs",
     "spec:validate": "openspec validate build-budget-tracker --strict",
-    "spec:status": "openspec status --change build-budget-tracker"
+    "spec:status": "openspec status --change build-budget-tracker",
+    "test:browser": "playwright test"
   },
   "devDependencies": {
-    "@fission-ai/openspec": "1.17.0"
+    "@fission-ai/openspec": "1.17.0",
+    "@playwright/test": "1.65.0"
   }
 }

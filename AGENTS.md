@@ -4,7 +4,7 @@ Read README.md and GLOSSARY.md first. Product source: openspec/changes/build-bud
 
 ## Development
 
-Run `npm test`, `node --check web/app.js`, and `npm run spec:validate`. Runtime: Python 3.11+ standard library; Node is only required for OpenSpec tooling. Store CAD as signed integer cents. Raw imports are immutable; derived review fields are editable. Do not count trades, transfers, or contributions as spending. Clearly mark incomplete reports.
+Run `npm test`, `node --check web/app.js`, and `npm run spec:validate`. The runtime uses the Python 3.11+ standard library. Node is required for JavaScript tests and OpenSpec tooling. Store CAD as signed integer cents. Raw imports are immutable; derived review fields are editable. Do not count trades, transfers, or contributions as spending. Clearly mark incomplete reports.
 
 ## Agent skills
 

@@ -4,3 +4,14 @@ __pycache__/
 *.pyc
 .env
 .scratch/
+# Private data stored outside the default data directory
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.[cC][sS][vV]
+*.[tT][sS][vV]
+*.[pP][dD][fF]
+!/examples/sample.csv

@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -71,9 +72,23 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(self.l.summary('2026-01', True)['total_cents'], 30000)
         self.assertEqual(self.l.summary('2026-01')['unreviewed_count'], 1)
         self.assertEqual(self.l.summary('2026-02')['total_cents'], 0)
+
+    def test_restore_copied_database_retains_review_and_import_history(self):
+        source = 'Date,Description,Amount\n2026-01-01,Restaurant,-42.55\n'
+        self.add(source)
+        original = self.l.transactions()[0]
+        self.l.update(original['id'], {
+            'kind': 'expense', 'category': 'Food', 'irregular': True, 'group_name': 'Japan trip',
+        })
+        expected = self.l.transactions()
         self.l.db.close()
-        self.l = Ledger(self.path)
-        self.assertEqual(len(self.l.transactions()), 5)
+        backup = Path(self.tmp.name) / 'backup.sqlite'
+        shutil.copyfile(self.path, backup)
+        self.l = Ledger(backup)
+        self.assertEqual(self.l.transactions(), expected)
+        self.assertEqual(self.l.summary('2026-01')['total_cents'], 0)
+        self.assertEqual(self.l.summary('2026-01', True)['categories'], {'Food': 4255})
+        self.assertTrue(self.l.preview(source, 'Amex', {})['already_imported'])
 
     def test_invalid_selection_is_atomic(self):
         p = self.l.preview('Date,Description,Amount\n2026-01-01,Shop,-20\n', 'Amex', {})

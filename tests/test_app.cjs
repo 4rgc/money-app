@@ -28,8 +28,8 @@ function startApp() {
   runInNewContext(script, {
     document: {getElementById: get, createElement: () => new Element()},
     fetch(url, options) {
-      return new Promise(resolve => requests.push({
-        url, options, resolve: data => resolve({ok: true, json: async () => data}),
+      return new Promise((resolve, reject) => requests.push({
+        url, options, reject, resolve: (data, status = 200) => resolve({ok: status < 400, status, json: async () => data}),
       }));
     },
     TextDecoder, URLSearchParams,
@@ -48,6 +48,8 @@ function report(transactions, cents = 1500) {
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const control = (get, row, column) => get('transactions').children[row].children[column].children[0];
+const saveButton = (get, row) => control(get, row, 7).children[0];
+const reloadButton = (get, row) => control(get, row, 7).children[1];
 
 test('late responses cannot replace the newer report or its rows', async () => {
   const {get, requests} = startApp();
@@ -77,10 +79,12 @@ test('other drafts and edits made during a save survive the refresh', async () =
   };
   edit(0, 'Groceries');
   edit(1, 'Commuting');
-  const saved = control(get, 0, 7).onclick();
+  const saved = saveButton(get, 0).onclick();
   assert.equal(JSON.parse(requests[1].options.body).changes.category, 'Groceries');
   edit(0, 'Restaurants');
-  requests[1].resolve({updated: 1});
+  requests[1].resolve({updated: 1, review: {
+    kind: 'expense', category: 'Groceries', irregular: false, group_name: '',
+  }});
   await saved;
   requests[2].resolve(report([transaction(1, 'Groceries'), original[1]]));
   await settle();
@@ -106,4 +110,72 @@ test('changing import settings discards an in-flight preview', async () => {
   requests[1].resolve({token: 'old-preview', rows: []});
   await pending;
   assert.equal(get('preview').hidden, true);
+});
+
+test('a failed save can be retried even when a report refresh also fails', async () => {
+  const {get, requests} = startApp();
+  requests[0].resolve(report([transaction(1, 'Food')]));
+  await settle();
+  const category = control(get, 0, 4);
+  category.value = 'Groceries';
+  category.oninput();
+  const save = saveButton(get, 0);
+  const pending = save.onclick();
+  const refresh = get('include').onchange();
+  requests[1].reject(new Error('Save disconnected'));
+  requests[2].reject(new Error('Refresh disconnected'));
+  await Promise.all([pending, refresh]);
+  assert.equal(save.disabled, false);
+  assert.equal(category.value, 'Groceries');
+  const retry = save.onclick();
+  const body = JSON.parse(requests[3].options.body);
+  assert.equal(body.changes.category, 'Groceries');
+  assert.equal(body.expected.category, 'Food');
+  requests[3].resolve({updated: 1, review: body.changes});
+  await retry;
+});
+
+test('a conflict preserves the draft until saved values are loaded successfully', async () => {
+  const {get, requests} = startApp();
+  requests[0].resolve(report([transaction(1, 'Food')]));
+  await settle();
+  const category = control(get, 0, 4);
+  category.value = 'Groceries';
+  category.oninput();
+  const refresh = get('include').onchange();
+  requests[1].resolve(report([transaction(1, 'Restaurant')]));
+  await refresh;
+  const saving = saveButton(get, 0).onclick();
+  assert.equal(JSON.parse(requests[2].options.body).expected.category, 'Food');
+  requests[2].resolve({error: 'Transaction changed'}, 409);
+  await saving;
+  assert.equal(saveButton(get, 0).disabled, true);
+  assert.equal(control(get, 0, 4).value, 'Groceries');
+  assert.equal(reloadButton(get, 0).hidden, false);
+  const failedLoad = reloadButton(get, 0).onclick();
+  requests[3].reject(new Error('Disconnected'));
+  await failedLoad;
+  assert.equal(control(get, 0, 4).value, 'Groceries');
+  const reload = reloadButton(get, 0).onclick();
+  requests[4].resolve(report([transaction(1, 'Restaurant')]));
+  await reload;
+  assert.equal(control(get, 0, 4).value, 'Restaurant');
+  assert.equal(saveButton(get, 0).disabled, false);
+});
+
+test('an incomplete total links to the unreviewed transactions', async () => {
+  const {get, requests} = startApp();
+  const pendingReport = report([]);
+  pendingReport.summary.unreviewed_count = 1;
+  requests[0].resolve(pendingReport);
+  await settle();
+  assert.match(get('total-label').textContent, /INCOMPLETE/);
+  assert.equal(get('review-pending').hidden, false);
+  get('review-pending').onclick();
+  assert.equal(get('only-pending').checked, true);
+  assert.match(requests[1].url, /pending=1/);
+  requests[1].resolve(report([]));
+  await settle();
+  assert.doesNotMatch(get('total-label').textContent, /INCOMPLETE/);
+  assert.equal(get('review-pending').hidden, true);
 });

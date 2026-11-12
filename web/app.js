@@ -3,6 +3,8 @@ const currency = new Intl.NumberFormat('en-CA', {style: 'currency', currency: 'C
 const cad = cents => currency.format(cents / 100);
 const drafts = new Map();
 const saving = new Set();
+const conflicts = new Set();
+const reviewActions = new Map();
 let reportGeneration = 0;
 let importGeneration = 0;
 let preview;
@@ -19,7 +21,11 @@ async function api(path, data) {
   };
   const response = await fetch(path, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) {
+    const error = new Error(result.error);
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -36,8 +42,9 @@ function cell(row, child) {
   row.append(td);
 }
 
-async function refresh() {
+async function refresh({discardDraftId} = {}) {
   const generation = ++reportGeneration;
+  const draftToDiscard = drafts.get(discardDraftId);
   const includeIrregular = $('include').checked;
   const filters = new URLSearchParams({
     month: $('month').value,
@@ -47,7 +54,12 @@ async function refresh() {
   try {
     const {summary, transactions} = await api('/api/report?' + filters);
     if (generation !== reportGeneration) return;
+    if (discardDraftId !== undefined && drafts.get(discardDraftId) === draftToDiscard) {
+      drafts.delete(discardDraftId);
+      conflicts.delete(discardDraftId);
+    }
     renderSummary(summary, includeIrregular);
+    reviewActions.clear();
     $('transactions').replaceChildren(...transactions.map(transactionRow));
   } catch (error) {
     if (generation === reportGeneration) message('Could not refresh reports. ' + error.message, true);
@@ -57,7 +69,10 @@ async function refresh() {
 function renderSummary(summary, includeIrregular) {
   $('total').textContent = cad(summary.total_cents);
   $('pending').textContent = summary.unreviewed_count;
-  $('total-label').textContent = (includeIrregular ? 'ALL' : 'REGULAR') + ' SPENDING · ACTUAL';
+  const incomplete = summary.unreviewed_count > 0;
+  $('total-label').textContent = (includeIrregular ? 'ALL' : 'REGULAR') + ' SPENDING · ACTUAL'
+    + (incomplete ? ' · INCOMPLETE' : '');
+  $('review-pending').hidden = !incomplete;
   const categories = Object.entries(summary.categories).sort((a, b) => b[1] - a[1]);
   $('categories').replaceChildren();
   for (const [category, amount] of categories) {
@@ -68,9 +83,20 @@ function renderSummary(summary, includeIrregular) {
   if (!categories.length) $('categories').append(el('p', 'No reviewed expenses in this period.'));
 }
 
+function updateReviewActions(id) {
+  const actions = reviewActions.get(id);
+  if (!actions) return;
+  actions.save.disabled = saving.has(id) || conflicts.has(id);
+  actions.reload.hidden = !conflicts.has(id);
+}
+
 function transactionRow(transaction) {
   const {id, date, account, description, amount_cents: amount} = transaction;
-  const values = drafts.get(id) ?? transaction;
+  const baseline = {
+    kind: transaction.kind, category: transaction.category,
+    irregular: !!transaction.irregular, group_name: transaction.group_name,
+  };
+  const values = drafts.get(id)?.values ?? baseline;
   const row = el('tr', null);
   cell(row, el('span', date + ' / ' + account));
   cell(row, el('span', description));
@@ -83,32 +109,62 @@ function transactionRow(transaction) {
   const category = el('input', null, {value: values.category, maxLength: 100, ariaLabel: 'Category'});
   const irregular = el('input', null, {type: 'checkbox', checked: !!values.irregular, ariaLabel: 'Irregular expense'});
   const group = el('input', null, {value: values.group_name, maxLength: 100, placeholder: 'e.g. Japan trip', ariaLabel: 'Group'});
-  const save = el('button', 'Save', {disabled: saving.has(id)});
+  const save = el('button', 'Save');
+  const reload = el('button', 'Discard draft and load saved values');
   const read = () => ({
     kind: type.value, category: category.value, irregular: irregular.checked, group_name: group.value,
   });
+  const actions = {
+    save, reload, baseline,
+    show(values) {
+      type.value = values.kind;
+      category.value = values.category;
+      irregular.checked = values.irregular;
+      group.value = values.group_name;
+    },
+  };
+  const captureDraft = () => {
+    const draft = {values: read(), expected: drafts.get(id)?.expected ?? actions.baseline};
+    drafts.set(id, draft);
+    return draft;
+  };
   for (const control of [type, category, irregular, group]) {
-    control.oninput = () => drafts.set(id, read());
+    control.oninput = captureDraft;
     cell(row, control);
   }
-  cell(row, save);
+  const buttons = el('div', null);
+  buttons.append(save, reload);
+  cell(row, buttons);
+  reviewActions.set(id, actions);
+  updateReviewActions(id);
 
+  reload.onclick = () => refresh({discardDraftId: id});
   save.onclick = async () => {
-    if (saving.has(id)) return;
-    const submitted = read();
-    drafts.set(id, submitted);
+    if (saving.has(id) || conflicts.has(id)) return;
+    const submitted = captureDraft();
     saving.add(id);
-    save.disabled = true;
+    updateReviewActions(id);
     try {
-      await api('/api/update', {id, changes: submitted});
-      if (drafts.get(id) === submitted) drafts.delete(id);
+      const result = await api('/api/update', {id, changes: submitted.values, expected: submitted.expected});
+      const current = drafts.get(id);
+      if (current === submitted) {
+        drafts.delete(id);
+      } else {
+        current.expected = result.review;
+      }
+      const visibleActions = reviewActions.get(id);
+      if (visibleActions) {
+        visibleActions.baseline = result.review;
+        visibleActions.show(drafts.get(id)?.values ?? result.review);
+      }
       message('Transaction saved.');
+      refresh();
     } catch (error) {
+      if (error.status === 409) conflicts.add(id);
       message(error.message, true);
     } finally {
       saving.delete(id);
-      // A refresh may have rebuilt this row while the request was pending.
-      refresh();
+      updateReviewActions(id);
     }
   };
   return row;
@@ -199,5 +255,9 @@ $('commit').onclick = async () => {
   }
 };
 
+$('review-pending').onclick = () => {
+  $('only-pending').checked = true;
+  refresh();
+};
 for (const id of ['month', 'include', 'only-pending']) $(id).onchange = refresh;
 refresh();

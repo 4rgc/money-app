@@ -18,8 +18,8 @@ Open **http://127.0.0.1:8765**. Use that exact host; localhost is intentionally 
 2. Preview before committing. Errors identify invalid rows and block the entire preview. Maximum 2 MB / 10,000 rows per file; UTF-8 input.
 3. Possible matches against existing transactions start unchecked. Identical purchases within the same file are retained. You can explicitly select a suspected duplicate when it is a real additional purchase. If another import for the account commits while you review, preview the file again.
 4. Commit the selected rows. Exact file replay is blocked per account, even if only some rows were selected. To recover omitted rows in this early version, use a distinct export containing them and review overlaps. There is no import undo yet.
-5. New rows are **Unreviewed** and excluded from spending totals. Select Expense, Income, Transfer, Investment or Contribution; enter category, irregular flag and optional group; save. Trades and contributions remain stored without counting as expenses.
-6. The dashboard defaults to regular spending, actual basis. Pick a month or leave blank for all dates. Include irregular to see all reviewed expenses. Unreviewed count is displayed because totals may be incomplete.
+5. New rows are **Unreviewed** and excluded from spending totals. Select Expense, Income, Transfer, Investment or Contribution; enter category, irregular flag and optional group; save. Trades and contributions remain stored without counting as expenses. If another tab changed the same transaction, load the saved values before reapplying your edit.
+6. The dashboard defaults to regular spending, actual basis. Pick a month or leave blank for all dates. Include irregular to see all reviewed expenses. Totals with unreviewed transactions are labeled incomplete and link to the review list.
 
 Try `examples/sample.csv` with default headers and negative expense amounts. All records are fictional. Date, description and amount must be valid; zero values are retained. Optional extra columns remain preserved in raw source text but are not yet extracted into structured trade fields.
 
@@ -33,7 +33,7 @@ The complete target requirements and phased checklist are in [the OpenSpec chang
 
 Everything runs on your desktop. No external assets, API calls, telemetry or bank logins. The app binds only to loopback and rejects cross-origin writes. It is not designed for public hosting or multi-user use. Data is not application-encrypted; protect your desktop account and disk. Source files and financial data must never enter this repository.
 
-To back up: stop the app and copy `data/money.db` to your own private backup location. To restore: stop the app, keep a copy of the existing database, replace it with the backup and restart. Reopening persisted data is covered by tests.
+To back up: stop the app and copy the database (`data/money.db` by default, or the path supplied with `--db`) to a private location outside the checkout. To restore: stop the app, keep a copy of the existing database, replace it with the backup and restart. Restoring a copied database is covered by tests, including saved categories and review flags. Store private exports and custom databases outside the checkout or under the ignored `data/` directory.
 
 ## Development and OpenSpec
 

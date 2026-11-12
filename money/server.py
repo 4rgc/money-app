@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from money.ledger import Ledger
+from money.ledger import Ledger, ReviewConflict
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 
@@ -53,7 +53,10 @@ def handler_for(ledger, origin):
                     elif parsed.path == '/api/commit':
                         result = ledger.commit(data['token'], data['selected'])
                     elif parsed.path == '/api/update':
-                        result = ledger.update(data['id'], data['changes'])
+                        expected = data['expected']
+                        if not isinstance(expected, dict):
+                            raise ValueError('Provide the original review fields.')
+                        result = ledger.update(data['id'], data['changes'], expected=expected)
                     else:
                         return self.send(404, {'error': 'Not found.'})
                     return self.send(200, result)
@@ -74,6 +77,8 @@ def handler_for(ledger, origin):
                 return self.send(404, {'error': 'Not found.'})
             except (TimeoutError, ConnectionError):
                 self.close_connection = True
+            except ReviewConflict as e:
+                self.send(409, {'error': str(e)})
             except (ValueError, KeyError, TypeError) as e:
                 self.send(400, {'error': str(e)})
             except Exception:

@@ -50,6 +50,11 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/api/transactions', headers={'Host': 'attacker.example'})[0], 403)
         self.assertEqual(self.request('GET', '/api/transactions', headers={'Sec-Fetch-Site': 'cross-site'})[0], 403)
 
+    @staticmethod
+    def review_fields(row):
+        return dict(kind=row['kind'], category=row['category'], irregular=bool(row['irregular']),
+                    group_name=row['group_name'])
+
     def test_import_review_and_summary_over_http(self):
         headers = {'Content-Type': 'application/json', 'Origin': self.origin}
         status, body = self.request('POST', '/api/preview', {
@@ -58,7 +63,7 @@ class HTTPTests(unittest.TestCase):
         token = json.loads(body)['token']
         self.assertEqual(self.request('POST', '/api/commit', {'token': token, 'selected': [0]}, headers)[0], 200)
         row = json.loads(self.request('GET', '/api/transactions')[1])[0]
-        self.assertEqual(self.request('POST', '/api/update', {'id': row['id'], 'changes': {
+        self.assertEqual(self.request('POST', '/api/update', {'id': row['id'], 'expected': self.review_fields(row), 'changes': {
             'kind': 'expense', 'category': 'Food', 'irregular': False, 'group_name': ''}}, headers)[0], 200)
         summary = json.loads(self.request('GET', '/api/summary?month=2026-11')[1])
         self.assertEqual(summary['total_cents'], 4225)
@@ -88,9 +93,30 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('POST', '/api/commit', {'token': token, 'selected': [0, 1]}, headers)[0], 200)
         rows = json.loads(self.request('GET', '/api/report?month=2026-12')[1])['transactions']
         expense = next(row for row in rows if row['description'] == 'Food')
-        self.assertEqual(self.request('POST', '/api/update', {'id': expense['id'], 'changes': {
+        self.assertEqual(self.request('POST', '/api/update', {'id': expense['id'], 'expected': self.review_fields(expense), 'changes': {
             'kind': 'expense', 'category': 'Food', 'irregular': True, 'group_name': 'Trip'}}, headers)[0], 200)
         report = json.loads(self.request('GET', '/api/report?month=2026-12&all=1&pending=1')[1])
         self.assertEqual(report['summary']['total_cents'], 1500)
         self.assertEqual(report['summary']['unreviewed_count'], 1)
         self.assertEqual([row['description'] for row in report['transactions']], ['Other'])
+
+    def test_stale_review_cannot_overwrite_newer_classification(self):
+        headers = {'Content-Type': 'application/json', 'Origin': self.origin}
+        status, body = self.request('POST', '/api/preview', {
+            'source': 'Date,Description,Amount\n2026-10-01,Shop,-50\n',
+            'account': 'Conflict test', 'mapping': {}}, headers)
+        self.assertEqual(status, 200)
+        token = json.loads(body)['token']
+        self.assertEqual(self.request('POST', '/api/commit', {'token': token, 'selected': [0]}, headers)[0], 200)
+        report = json.loads(self.request('GET', '/api/report?month=2026-10')[1])
+        row = report['transactions'][0]
+        baseline = self.review_fields(row)
+        update = {'id': row['id'], 'expected': baseline}
+        saved = {**baseline, 'kind': 'expense', 'category': 'Food'}
+        self.assertEqual(self.request('POST', '/api/update', {**update, 'changes': saved}, headers)[0], 200)
+        stale = {**baseline, 'group_name': 'Trip'}
+        self.assertEqual(self.request('POST', '/api/update', {**update, 'changes': stale}, headers)[0], 409)
+        self.assertEqual(self.request('POST', '/api/update', {'id': row['id'], 'changes': stale}, headers)[0], 400)
+        report = json.loads(self.request('GET', '/api/report?month=2026-10')[1])
+        self.assertEqual(report['summary']['categories'], {'Food': 5000})
+        self.assertEqual(self.review_fields(report['transactions'][0]), saved)

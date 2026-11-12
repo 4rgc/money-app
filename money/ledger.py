@@ -11,6 +11,10 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 
+class ReviewConflict(ValueError):
+    """The saved review changed after the editor loaded it."""
+
+
 class Ledger:
     def __init__(self, path):
         self.db = sqlite3.connect(path)
@@ -153,24 +157,37 @@ class Ledger:
         del self.previews[token]
         return {'imported': len(selected)}
 
-    def update(self, transaction_id, changes):
-        if not isinstance(changes, dict) or set(changes) != {'kind', 'category', 'irregular', 'group_name'}:
+    @staticmethod
+    def _review_fields(fields):
+        if not isinstance(fields, dict) or set(fields) != {'kind', 'category', 'irregular', 'group_name'}:
             raise ValueError('Provide kind, category, irregular and group_name.')
-        if changes['kind'] not in ('unreviewed', 'expense', 'income', 'transfer', 'investment', 'contribution'):
+        if fields['kind'] not in ('unreviewed', 'expense', 'income', 'transfer', 'investment', 'contribution'):
             raise ValueError('Invalid transaction kind.')
-        if type(changes['irregular']) is not bool:
+        if type(fields['irregular']) is not bool:
             raise ValueError('Invalid irregular flag.')
-        for k in ('category', 'group_name'):
-            if not isinstance(changes[k], str) or len(changes[k]) > 100:
+        for field in ('category', 'group_name'):
+            if not isinstance(fields[field], str) or len(fields[field]) > 100:
                 raise ValueError('Category and group must be text up to 100 characters.')
-        if not changes['category'].strip():
+        if not fields['category'].strip():
             raise ValueError('Category cannot be empty.')
+        return dict(kind=fields['kind'], category=fields['category'].strip(),
+                    irregular=fields['irregular'], group_name=fields['group_name'].strip())
+
+    def update(self, transaction_id, changes, *, expected=None):
+        review = self._review_fields(changes)
+        sql = 'UPDATE transactions SET kind=?,category=?,irregular=?,group_name=? WHERE id=?'
+        parameters = (review['kind'], review['category'], review['irregular'], review['group_name'], transaction_id)
+        if expected is not None:
+            baseline = self._review_fields(expected)
+            sql += ' AND kind=? AND category=? AND irregular=? AND group_name=?'
+            parameters += (baseline['kind'], baseline['category'], baseline['irregular'], baseline['group_name'])
         with self.db:
-            cursor = self.db.execute('UPDATE transactions SET kind=?,category=?,irregular=?,group_name=? WHERE id=?',
-                (changes['kind'], changes['category'].strip(), int(changes['irregular']), changes['group_name'].strip(), transaction_id))
+            cursor = self.db.execute(sql, parameters)
             if cursor.rowcount != 1:
+                if self.db.execute('SELECT 1 FROM transactions WHERE id=?', (transaction_id,)).fetchone():
+                    raise ReviewConflict('This transaction changed in another tab. Load the saved values and reapply your edit.')
                 raise ValueError('Transaction not found.')
-        return {'updated': transaction_id}
+        return {'updated': transaction_id, 'review': review}
 
     def summary(self, month='', include_irregular=False):
         return self.report(month, include_irregular)['summary']

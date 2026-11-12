@@ -1,73 +1,4 @@
-const {spawn} = require('node:child_process');
-const {mkdtemp, rm} = require('node:fs/promises');
-const {tmpdir} = require('node:os');
-const {join} = require('node:path');
-const {createInterface} = require('node:readline');
-const {test: base, expect} = require('@playwright/test');
-
-const test = base.extend({
-  baseURL: async ({}, use) => {
-    const directory = await mkdtemp(join(tmpdir(), 'money-browser-'));
-    const server = spawn('python3', ['-m', 'money.server', '--port', '0', '--db', join(directory, 'test.db')], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const stopped = new Promise(resolve => server.once('close', resolve));
-    const lines = createInterface({input: server.stdout});
-    let stderr = '';
-    server.stderr.setEncoding('utf8');
-    server.stderr.on('data', chunk => { stderr += chunk; });
-
-    let startupTimeout;
-    try {
-      const origin = await new Promise((resolve, reject) => {
-        startupTimeout = setTimeout(() => reject(new Error('Money app did not start within 10 seconds.')), 10_000);
-        server.once('error', reject);
-        server.once('close', code => reject(new Error(`Money app exited with code ${code}. ${stderr}`)));
-        lines.on('line', line => {
-          const match = /^Money app: (http:\/\/127\.0\.0\.1:\d+)/.exec(line);
-          if (match) resolve(match[1]);
-        });
-      });
-      clearTimeout(startupTimeout);
-      await use(origin);
-    } finally {
-      clearTimeout(startupTimeout);
-      lines.close();
-      server.kill();
-      await stopped;
-      await rm(directory, {recursive: true, force: true});
-    }
-  },
-});
-
-function statement(...rows) {
-  return ['Date,Description,Amount', ...rows].join('\n') + '\n';
-}
-
-async function preview(page, content) {
-  await page.getByLabel('Account', {exact: true}).fill('Fictional card');
-  await page.getByLabel('CSV / TSV file').setInputFiles({
-    name: 'statement.csv',
-    mimeType: 'text/csv',
-    buffer: Buffer.from(content),
-  });
-  await page.getByRole('button', {name: 'Preview import'}).click();
-  await expect(page.getByRole('heading', {name: 'Review before saving'})).toBeVisible();
-}
-
-const row = (page, merchant) => page.locator('#transactions').getByRole('row').filter({hasText: merchant});
-const commitButton = page => page.getByRole('button', {name: 'Import selected rows'});
-const previewCheckbox = (page, line) => page.getByRole('checkbox', {name: `Import row ${line}`, exact: true});
-
-async function review(transaction, category, {irregular = false} = {}) {
-  await transaction.getByLabel('Transaction type').selectOption('expense');
-  await transaction.getByLabel('Category', {exact: true}).fill(category);
-  if (irregular) {
-    await transaction.getByLabel('Irregular expense').check();
-    await transaction.getByLabel('Group', {exact: true}).fill('Japan trip');
-  }
-  await transaction.getByRole('button', {name: 'Save', exact: true}).click();
-}
+const {test, expect, statement, upload, preview, row, commitButton, previewCheckbox, review} = require('./fixtures.cjs');
 
 test('selected statement rows are saved and feed the spending report', async ({page}) => {
   const source = statement(
@@ -141,4 +72,92 @@ test('a second tab cannot overwrite a saved review with a stale draft', async ({
   await staleRow.getByRole('button', {name: 'Discard draft and load saved values'}).click();
   await expect(staleRow.getByLabel('Category', {exact: true})).toHaveValue('Groceries');
   await expect(staleTab.locator('#total')).toHaveText('$24.75');
+});
+
+test.describe('existing statement history', () => {
+  test.use({seed: [{
+    account: 'Fictional card',
+    rows: ['2026-11-01,Existing cafe,-5.00'],
+    reviews: [{description: 'Existing cafe', kind: 'expense', category: 'Dining'}],
+  }]});
+
+  test('a corrected upload can be imported after malformed CSV and invalid UTF-8 are rejected', async ({page}) => {
+    await page.goto('/');
+    await expect(page.locator('#total')).toHaveText('$5.00');
+
+    for (const [source, error] of [
+      [statement('2026-11-02,Coffee"Shop,-9.00'), 'Row 2: malformed CSV/TSV'],
+      [Buffer.from([0xff]), 'not valid UTF-8'],
+    ]) {
+      await upload(page, source);
+      await page.getByRole('button', {name: 'Preview import'}).click();
+      await expect(page.locator('#notice')).toContainText(error);
+      await expect(commitButton(page)).toBeHidden();
+      await expect(page.locator('#transactions tr')).toHaveCount(1);
+      await expect(page.locator('#total')).toHaveText('$5.00');
+    }
+
+    await preview(page, statement('2026-11-02,Coffee Shop,-9.00'));
+    await commitButton(page).click();
+    await expect(row(page, 'Coffee Shop')).toBeVisible();
+    await expect(page.locator('#pending')).toHaveText('1');
+  });
+
+  test('the same statement can be imported into a different account', async ({page}) => {
+    await page.goto('/');
+    await preview(page, statement('2026-11-01,Existing cafe,-5.00'), {account: 'Second card'});
+    await expect(previewCheckbox(page, 2)).toBeChecked();
+    await expect(page.locator('#preview-rows').getByText('Possible duplicate')).toHaveCount(0);
+    await commitButton(page).click();
+
+    await expect(row(page, 'Existing cafe')).toHaveCount(2);
+    await expect(row(page, 'Existing cafe').filter({hasText: 'Second card'})).toBeVisible();
+    await expect(page.locator('#pending')).toHaveText('1');
+    await expect(page.locator('#total')).toHaveText('$5.00');
+  });
+
+  test('a competing import invalidates duplicate decisions in an older preview', async ({page, context}) => {
+    const shared = '2026-11-02,Transit,-3.30';
+    const first = statement(shared, '2026-11-03,First new charge,-8.00');
+    const second = statement(shared, '2026-11-04,Second new charge,-9.00');
+    const otherTab = await context.newPage();
+    await Promise.all([page.goto('/'), otherTab.goto('/')]);
+
+    await preview(otherTab, second);
+    await expect(previewCheckbox(otherTab, 2)).toBeChecked();
+    await preview(page, first);
+    await commitButton(page).click();
+    await expect(row(page, 'First new charge')).toBeVisible();
+
+    await commitButton(otherTab).click();
+    await expect(otherTab.locator('#notice')).toContainText('This account changed since preview');
+    await otherTab.getByRole('button', {name: 'Preview import'}).click();
+    await expect(previewCheckbox(otherTab, 2)).not.toBeChecked();
+    await expect(previewCheckbox(otherTab, 3)).toBeChecked();
+    await commitButton(otherTab).click();
+
+    await expect(row(otherTab, 'Second new charge')).toBeVisible();
+    await expect(row(otherTab, 'Transit')).toHaveCount(1);
+    await expect(otherTab.locator('#transactions tr')).toHaveCount(4);
+    await expect(otherTab.locator('#pending')).toHaveText('3');
+  });
+});
+
+test('a mapped TSV upload handles a BOM, quoted multiline text, and reversed expense signs', async ({page}) => {
+  await page.goto('/');
+  await page.getByLabel('Date column').fill('Posted');
+  await page.getByLabel('Description column').fill('Details');
+  await page.getByLabel('Amount column').fill('Value');
+  await page.getByLabel('Date format').selectOption('%d/%m/%Y');
+  await page.getByLabel('Expense amounts').selectOption('positive');
+  await preview(page, '\ufeffPosted\tDetails\tValue\r\n04/12/2026\t"Café\r\nToronto"\t12.34\r\n', {
+    name: 'statement.tsv',
+  });
+  await expect(page.locator('#preview-rows')).toContainText('2026-12-04');
+  await expect(page.locator('#preview-rows')).toContainText('-$12.34');
+  await commitButton(page).click();
+  const cafe = row(page, 'Café');
+  await expect(cafe).toContainText('Toronto');
+  await review(cafe, 'Dining');
+  await expect(page.locator('#total')).toHaveText('$12.34');
 });

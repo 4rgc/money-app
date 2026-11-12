@@ -6,7 +6,7 @@ const {createInterface} = require('node:readline');
 const {test: base, expect} = require('@playwright/test');
 
 const test = base.extend({
-  seed: [[], {option: true}],
+  seed: [{batches: []}, {option: true}],
   baseURL: async ({seed}, use) => {
     const directory = await mkdtemp(join(tmpdir(), 'money-browser-'));
     const server = spawn('python3', ['-m', 'money.server', '--port', '0', '--db', join(directory, 'test.db')], {
@@ -30,7 +30,7 @@ const test = base.extend({
         });
       });
       clearTimeout(startupTimeout);
-      await seedLedger(origin, seed);
+      await seedLedger(origin, seed.batches);
       await use(origin);
     } finally {
       clearTimeout(startupTimeout);

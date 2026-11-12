@@ -44,7 +44,7 @@ const pending = page => page.locator('#pending');
 const category = (page, name) => page.locator('#categories .category').filter({hasText: name});
 
 test.describe('mixed accounts and months', () => {
-  test.use({seed: mixedHistory});
+  test.use({seed: {batches: mixedHistory}});
 
   test('monthly totals combine accounts and exclude non-expense transaction types', async ({page}) => {
     await page.goto('/');
@@ -121,12 +121,12 @@ test.describe('mixed accounts and months', () => {
 });
 
 test.describe('partial import history', () => {
-  test.use({seed: [{
+  test.use({seed: {batches: [{
     account: 'Card',
     rows: ['2026-09-10,Reviewed cafe,-11.00', '2026-10-11,Skipped cafe,-17.00'],
     selected: [0],
     reviews: [{description: 'Reviewed cafe', kind: 'expense', category: 'Dining'}],
-  }]});
+  }]}});
 
   test('an empty month with skipped source rows is distinct from an empty month with no omissions', async ({page}) => {
     await page.goto('/');

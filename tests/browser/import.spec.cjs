@@ -75,11 +75,11 @@ test('a second tab cannot overwrite a saved review with a stale draft', async ({
 });
 
 test.describe('existing statement history', () => {
-  test.use({seed: [{
+  test.use({seed: {batches: [{
     account: 'Fictional card',
     rows: ['2026-11-01,Existing cafe,-5.00'],
     reviews: [{description: 'Existing cafe', kind: 'expense', category: 'Dining'}],
-  }]});
+  }]}});
 
   test('a corrected upload can be imported after malformed CSV and invalid UTF-8 are rejected', async ({page}) => {
     await page.goto('/');

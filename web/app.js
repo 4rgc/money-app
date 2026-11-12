@@ -1,50 +1,203 @@
 const $ = id => document.getElementById(id);
-const cad = cents => new Intl.NumberFormat('en-CA', {style:'currency', currency:'CAD'}).format(cents / 100);
+const currency = new Intl.NumberFormat('en-CA', {style: 'currency', currency: 'CAD'});
+const cad = cents => currency.format(cents / 100);
+const drafts = new Map();
+const saving = new Set();
+let reportGeneration = 0;
+let importGeneration = 0;
 let preview;
-function message(text, error=false) { $('notice').textContent=text; $('notice').classList.toggle('error',error); }
+let importing = false;
+
+function message(text, error = false) {
+  $('notice').textContent = text;
+  $('notice').classList.toggle('error', error);
+}
+
 async function api(path, data) {
-  const r = await fetch(path, data === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
-  const result=await r.json(); if(!r.ok) throw new Error(result.error); return result;
+  const options = data === undefined ? {} : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+  };
+  const response = await fetch(path, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
 }
-function el(tag, text, attrs={}) { const e=document.createElement(tag); if(text!==null)e.textContent=text; Object.assign(e,attrs); return e; }
-function cell(row, child) {const td=el('td',null); td.append(child); row.append(td);}
+
+function el(tag, text, attrs = {}) {
+  const element = document.createElement(tag);
+  if (text !== null) element.textContent = text;
+  Object.assign(element, attrs);
+  return element;
+}
+
+function cell(row, child) {
+  const td = el('td', null);
+  td.append(child);
+  row.append(td);
+}
+
 async function refresh() {
- const month=$('month').value;
- const s=await api('/api/summary?month='+encodeURIComponent(month)+'&all='+($('include').checked?'1':'0'));
- $('total').textContent=cad(s.total_cents); $('pending').textContent=s.unreviewed_count;
- $('total-label').textContent=($('include').checked?'ALL':'REGULAR')+' SPENDING · ACTUAL';
- $('categories').replaceChildren();
- for(const [category,amount] of Object.entries(s.categories).sort((a,b)=>b[1]-a[1])) {
-   const line=el('div',null,{className:'category'}); line.append(el('span',category),el('b',cad(amount))); $('categories').append(line);
- }
- if(!Object.keys(s.categories).length)$('categories').append(el('p','No reviewed expenses in this period.'));
- const rows=await api('/api/transactions'); $('transactions').replaceChildren();
- for(const t of rows.filter(t=>(!month||t.date.startsWith(month))&&(!$('only-pending').checked||t.kind==='unreviewed'))) {
-  const tr=el('tr',null); cell(tr,el('span',t.date+' / '+t.account)); cell(tr,el('span',t.description)); cell(tr,el('span',cad(t.amount_cents)));
-  const type=el('select',null,{'ariaLabel':'Transaction type'});
-  for(const k of ['unreviewed','expense','income','transfer','investment','contribution'])type.append(el('option',k,{value:k,selected:k===t.kind}));
-  const category=el('input',null,{value:t.category,maxLength:100,ariaLabel:'Category'});
-  const irregular=el('input',null,{type:'checkbox',checked:!!t.irregular,ariaLabel:'Irregular expense'});
-  const group=el('input',null,{value:t.group_name,maxLength:100,placeholder:'e.g. Japan trip',ariaLabel:'Group'});
-  const save=el('button','Save'); save.onclick=async()=>{save.disabled=true;try{await api('/api/update',{id:t.id,changes:{kind:type.value,category:category.value,irregular:irregular.checked,group_name:group.value}});await refresh();message('Transaction saved.');}catch(e){message(e.message,true);save.disabled=false;}};
-  for(const control of [type,category,irregular,group,save])cell(tr,control); $('transactions').append(tr);
- }
+  const generation = ++reportGeneration;
+  const includeIrregular = $('include').checked;
+  const filters = new URLSearchParams({
+    month: $('month').value,
+    all: includeIrregular ? '1' : '0',
+    pending: $('only-pending').checked ? '1' : '0',
+  });
+  try {
+    const {summary, transactions} = await api('/api/report?' + filters);
+    if (generation !== reportGeneration) return;
+    renderSummary(summary, includeIrregular);
+    $('transactions').replaceChildren(...transactions.map(transactionRow));
+  } catch (error) {
+    if (generation === reportGeneration) message('Could not refresh reports. ' + error.message, true);
+  }
 }
-$('import-form').onsubmit=async event=>{
- event.preventDefault(); const button=event.submitter; button.disabled=true; $('preview').hidden=true;
- try{
- const file=$('file').files[0]; if(!file||file.size>2000000)throw new Error('Choose a CSV/TSV file under 2 MB.');
- const mapping={date:$('date-col').value,description:$('desc-col').value,amount:$('amount-col').value,date_format:$('date-format').value,expense_positive:$('sign').value==='positive'};
- preview=await api('/api/preview',{source:await file.text(),account:$('account').value,mapping});
- $('preview-rows').replaceChildren();
- preview.rows.forEach((row,i)=>{const tr=el('tr',null); const check=el('input',null,{type:'checkbox',checked:!row.possible_duplicate,ariaLabel:'Import row '+(i+1)});check.dataset.index=i;cell(tr,check);for(const value of [row.date,row.description,cad(row.amount_cents),row.possible_duplicate?'Possible duplicate':'New'])cell(tr,el('span',value));$('preview-rows').append(tr);});
- $('preview').hidden=false; $('commit').disabled=preview.already_imported;
- message(preview.already_imported?'This file is already imported for this account.':`${preview.rows.length} rows previewed. Check dates and signs before importing.`,preview.already_imported);
- }catch(e){message(e.message,true);}finally{button.disabled=false;}
+
+function renderSummary(summary, includeIrregular) {
+  $('total').textContent = cad(summary.total_cents);
+  $('pending').textContent = summary.unreviewed_count;
+  $('total-label').textContent = (includeIrregular ? 'ALL' : 'REGULAR') + ' SPENDING · ACTUAL';
+  const categories = Object.entries(summary.categories).sort((a, b) => b[1] - a[1]);
+  $('categories').replaceChildren();
+  for (const [category, amount] of categories) {
+    const line = el('div', null, {className: 'category'});
+    line.append(el('span', category), el('b', cad(amount)));
+    $('categories').append(line);
+  }
+  if (!categories.length) $('categories').append(el('p', 'No reviewed expenses in this period.'));
+}
+
+function transactionRow(transaction) {
+  const {id, date, account, description, amount_cents: amount} = transaction;
+  const values = drafts.get(id) ?? transaction;
+  const row = el('tr', null);
+  cell(row, el('span', date + ' / ' + account));
+  cell(row, el('span', description));
+  cell(row, el('span', cad(amount)));
+
+  const type = el('select', null, {ariaLabel: 'Transaction type'});
+  for (const kind of ['unreviewed', 'expense', 'income', 'transfer', 'investment', 'contribution']) {
+    type.append(el('option', kind, {value: kind, selected: kind === values.kind}));
+  }
+  const category = el('input', null, {value: values.category, maxLength: 100, ariaLabel: 'Category'});
+  const irregular = el('input', null, {type: 'checkbox', checked: !!values.irregular, ariaLabel: 'Irregular expense'});
+  const group = el('input', null, {value: values.group_name, maxLength: 100, placeholder: 'e.g. Japan trip', ariaLabel: 'Group'});
+  const save = el('button', 'Save', {disabled: saving.has(id)});
+  const read = () => ({
+    kind: type.value, category: category.value, irregular: irregular.checked, group_name: group.value,
+  });
+  for (const control of [type, category, irregular, group]) {
+    control.oninput = () => drafts.set(id, read());
+    cell(row, control);
+  }
+  cell(row, save);
+
+  save.onclick = async () => {
+    if (saving.has(id)) return;
+    const submitted = read();
+    drafts.set(id, submitted);
+    saving.add(id);
+    save.disabled = true;
+    try {
+      await api('/api/update', {id, changes: submitted});
+      if (drafts.get(id) === submitted) drafts.delete(id);
+      message('Transaction saved.');
+    } catch (error) {
+      message(error.message, true);
+    } finally {
+      saving.delete(id);
+      // A refresh may have rebuilt this row while the request was pending.
+      refresh();
+    }
+  };
+  return row;
+}
+
+const form = $('import-form');
+const previewButton = form.querySelector('button[type="submit"]');
+
+function clearPreview() {
+  preview = undefined;
+  $('preview').hidden = true;
+  $('preview-rows').replaceChildren();
+}
+
+form.oninput = () => {
+  ++importGeneration;
+  clearPreview();
 };
-$('commit').onclick=async()=>{
- $('commit').disabled=true;
- try {const selected=[...$('preview-rows').querySelectorAll('input:checked')].map(e=>Number(e.dataset.index));const r=await api('/api/commit',{token:preview.token,selected});$('preview').hidden=true;await refresh();message(`${r.imported} transactions imported. Review their types and categories below.`);}catch(e){message(e.message,true);$('commit').disabled=false;}
+
+form.onsubmit = async event => {
+  event.preventDefault();
+  if (importing || previewButton.disabled) return;
+  const generation = ++importGeneration;
+  previewButton.disabled = true;
+  clearPreview();
+  try {
+    const file = $('file').files[0];
+    if (!file || file.size > 2_000_000) throw new Error('Choose a CSV/TSV file at most 2 MB.');
+    const account = $('account').value;
+    const mapping = {
+      date: $('date-col').value, description: $('desc-col').value, amount: $('amount-col').value,
+      date_format: $('date-format').value, expense_positive: $('sign').value === 'positive',
+    };
+    const bytes = await file.arrayBuffer();
+    let source;
+    try {
+      source = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
+    } catch {
+      throw new Error('The file is not valid UTF-8. Re-export it as UTF-8 CSV or TSV.');
+    }
+    if (generation !== importGeneration) return;
+    const result = await api('/api/preview', {source, account, mapping});
+    if (generation !== importGeneration) return;
+    preview = result;
+    const rows = result.rows.map((transaction, index) => {
+      const row = el('tr', null);
+      const check = el('input', null, {
+        type: 'checkbox', checked: !transaction.possible_duplicate, ariaLabel: 'Import row ' + transaction.source_row,
+      });
+      check.dataset.index = index;
+      cell(row, check);
+      for (const value of [transaction.date, transaction.description, cad(transaction.amount_cents),
+        transaction.possible_duplicate ? 'Possible duplicate' : 'New']) {
+        cell(row, el('span', value));
+      }
+      return row;
+    });
+    $('preview-rows').replaceChildren(...rows);
+    $('preview').hidden = false;
+    $('commit').disabled = result.already_imported;
+    message(result.already_imported ? 'This file is already imported for this account.' :
+      `${result.rows.length} rows previewed. Check dates and signs before importing.`, result.already_imported);
+  } catch (error) {
+    if (generation === importGeneration) message(error.message, true);
+  } finally {
+    previewButton.disabled = false;
+  }
 };
-for(const id of ['month','include','only-pending'])$(id).onchange=()=>refresh().catch(e=>message(e.message,true));
-refresh().catch(e=>message(e.message,true));
+
+$('commit').onclick = async () => {
+  if (importing || !preview || preview.already_imported) return;
+  const current = preview;
+  importing = true;
+  previewButton.disabled = true;
+  $('commit').disabled = true;
+  try {
+    const selected = [...$('preview-rows').querySelectorAll('input:checked')].map(input => Number(input.dataset.index));
+    const result = await api('/api/commit', {token: current.token, selected});
+    clearPreview();
+    message(`${result.imported} transactions imported. Review their types and categories below.`);
+    refresh();
+  } catch (error) {
+    message(error.message, true);
+  } finally {
+    importing = false;
+    previewButton.disabled = false;
+    if (preview === current) $('commit').disabled = false;
+  }
+};
+
+for (const id of ['month', 'include', 'only-pending']) $(id).onchange = refresh;
+refresh();

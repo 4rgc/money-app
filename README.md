@@ -16,7 +16,7 @@ Open **http://127.0.0.1:8765**. Use that exact host; localhost is intentionally 
 
 1. Export CSV/TSV with headers and one signed amount column. Set the account, exact column names, date format and expense sign convention. This is a generic importer, **not yet validated bank-specific support**.
 2. Preview before committing. Errors identify invalid rows and block the entire preview. Maximum 2 MB / 10,000 rows per file; UTF-8 input.
-3. Possible matches against existing transactions start unchecked. Identical purchases within the same file are retained. You can explicitly select a suspected duplicate when it is a real additional purchase.
+3. Possible matches against existing transactions start unchecked. Identical purchases within the same file are retained. You can explicitly select a suspected duplicate when it is a real additional purchase. If another import for the account commits while you review, preview the file again.
 4. Commit the selected rows. Exact file replay is blocked per account, even if only some rows were selected. To recover omitted rows in this early version, use a distinct export containing them and review overlaps. There is no import undo yet.
 5. New rows are **Unreviewed** and excluded from spending totals. Select Expense, Income, Transfer, Investment or Contribution; enter category, irregular flag and optional group; save. Trades and contributions remain stored without counting as expenses.
 6. The dashboard defaults to regular spending, actual basis. Pick a month or leave blank for all dates. Include irregular to see all reviewed expenses. Unreviewed count is displayed because totals may be incomplete.
@@ -37,7 +37,7 @@ To back up: stop the app and copy `data/money.db` to your own private backup loc
 
 ## Development and OpenSpec
 
-Node/npm are only needed for pinned OpenSpec tooling, not to run the app.
+Node/npm are used for OpenSpec and the development tests. The app runs with Python alone.
 
 ```bash
 npm ci

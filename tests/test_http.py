@@ -67,3 +67,30 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/')[0], 200)
         self.assertEqual(self.request('GET', '/money/ledger.py')[0], 404)
         self.assertEqual(self.request('GET', '/../../etc/passwd')[0], 404)
+
+    def test_stalled_body_does_not_block_following_requests(self):
+        with socket.create_connection(('127.0.0.1', self.port), timeout=4) as stalled:
+            stalled.sendall((
+                f'POST /api/preview HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n'
+                f'Origin: {self.origin}\r\nContent-Type: application/json\r\n'
+                'Content-Length: 20\r\n\r\n{'
+            ).encode())
+            self.assertEqual(stalled.recv(1), b'')
+        self.assertEqual(self.request('GET', '/')[0], 200)
+
+    def test_report_month_and_pending_filter_keep_summary_consistent(self):
+        headers = {'Content-Type': 'application/json', 'Origin': self.origin}
+        status, body = self.request('POST', '/api/preview', {
+            'source': 'Date,Description,Amount\n2026-12-01,Food,-15\n2026-12-02,Other,-5\n',
+            'account': 'Report test', 'mapping': {}}, headers)
+        self.assertEqual(status, 200)
+        token = json.loads(body)['token']
+        self.assertEqual(self.request('POST', '/api/commit', {'token': token, 'selected': [0, 1]}, headers)[0], 200)
+        rows = json.loads(self.request('GET', '/api/report?month=2026-12')[1])['transactions']
+        expense = next(row for row in rows if row['description'] == 'Food')
+        self.assertEqual(self.request('POST', '/api/update', {'id': expense['id'], 'changes': {
+            'kind': 'expense', 'category': 'Food', 'irregular': True, 'group_name': 'Trip'}}, headers)[0], 200)
+        report = json.loads(self.request('GET', '/api/report?month=2026-12&all=1&pending=1')[1])
+        self.assertEqual(report['summary']['total_cents'], 1500)
+        self.assertEqual(report['summary']['unreviewed_count'], 1)
+        self.assertEqual([row['description'] for row in report['transactions']], ['Other'])

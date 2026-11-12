@@ -3,8 +3,8 @@ import csv
 import hashlib
 import io
 import json
-import secrets
 import re
+import secrets
 import sqlite3
 import time
 from datetime import datetime
@@ -46,52 +46,90 @@ class Ledger:
             raise ValueError('Invalid column mapping or sign convention.')
         if m['date_format'] not in ('%Y-%m-%d', '%m/%d/%Y', '%d/%m/%Y'):
             raise ValueError('Select a supported date format.')
-        header = source.lstrip('\ufeff').splitlines()[0] if source.strip() else ''
-        delimiter = '\t' if '\t' in header else ','
-        reader = csv.DictReader(io.StringIO(source.lstrip('\ufeff')), delimiter=delimiter)
-        fields = reader.fieldnames or []
+        # Keep the source intact while accepting a UTF-8 BOM and all CSV newline conventions.
+        source_text = source.removeprefix('\ufeff')
+        required = {m['date'], m['description'], m['amount']}
+        if len(required) != 3:
+            raise ValueError('Map date, description and amount to different columns.')
+        readers = []
+        errors = []
+        for delimiter in (',', '\t'):
+            reader = csv.reader(io.StringIO(source_text, newline=''), delimiter=delimiter, strict=True)
+            try:
+                fields = next(reader, [])
+            except csv.Error as e:
+                errors.append(e)
+                continue
+            readers.append((reader, fields))
+        candidates = [(reader, fields) for reader, fields in readers if required.issubset(fields)]
+        if len(candidates) != 1:
+            if candidates:
+                raise ValueError('Header matches both CSV and TSV. Use an unambiguous export.')
+            if errors and not any(len(fields) > 1 for _, fields in readers):
+                raise ValueError(f'Row 1: malformed CSV/TSV header ({errors[0]}).')
+            fields = max((fields for _, fields in readers), key=len, default=[])
+            raise ValueError('Column names must match the file. Available: ' + ', '.join(fields))
+        reader, fields = candidates[0]
         if len(fields) != len(set(fields)):
             raise ValueError('Duplicate column names; use unique headers.')
-        if any(m[k] not in fields for k in ('date', 'description', 'amount')):
-            raise ValueError('Column names must match the file. Available: ' + ', '.join(fields))
+
+        revision = self.account_revision(account)
+        existing = {tuple(r) for r in self.db.execute(
+            'SELECT date, description, amount_cents FROM transactions WHERE account=?', (account,))}
         rows = []
-        existing = {(r['account'], r['date'], r['description'], r['amount_cents']) for r in self.transactions()}
-        for index, raw in enumerate(reader):
-            if index >= 10000:
+        while True:
+            source_row = reader.line_num + 1
+            try:
+                values = next(reader, None)
+            except csv.Error as e:
+                raise ValueError(f'Row {source_row}: malformed CSV/TSV ({e}).') from e
+            if values is None:
+                break
+            if not values:
+                continue
+            if len(rows) >= 10_000:
                 raise ValueError('Limit is 10,000 rows per file.')
-            if None in raw or any(v is None for v in raw.values()):
-                raise ValueError(f'Row {index + 2}: wrong number of fields.')
+            if len(values) != len(fields):
+                raise ValueError(f'Row {source_row}: wrong number of fields.')
+            raw = dict(zip(fields, values))
             try:
                 date = datetime.strptime(raw[m['date']].strip(), m['date_format']).date().isoformat()
-                amount_text = raw[m['amount']].strip().replace('$', '')
-                if amount_text.startswith('(') and amount_text.endswith(')'):
-                    amount_text = '-' + amount_text[1:-1]
-                if not re.fullmatch(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?', amount_text):
+                amount = raw[m['amount']].strip()
+                if amount.startswith('(') and amount.endswith(')'):
+                    amount = '-' + amount[1:-1]
+                match = re.fullmatch(
+                    r'(?:(?P<sign>[+-]?)\$?|\$(?P<dollar_sign>[+-]))'
+                    r'(?P<number>[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?P<cents>\.[0-9]{1,2})?', amount)
+                if not match:
                     raise ValueError('Invalid CAD amount.')
-                value = Decimal(amount_text.replace(',', ''))
-                if not value.is_finite() or value * 100 != (value * 100).to_integral_value() or abs(value) > 1_000_000_000:
-                    raise ValueError('Amount must be finite CAD with at most two decimal places.')
+                sign = match['sign'] or match['dollar_sign'] or ''
+                value = Decimal(sign + match['number'].replace(',', '') + (match['cents'] or ''))
+                if abs(value) > 1_000_000_000:
+                    raise ValueError('Amount exceeds supported CAD range.')
                 cents = int(value * 100) * (-1 if m['expense_positive'] else 1)
             except (ValueError, InvalidOperation) as e:
-                raise ValueError(f'Row {index + 2}: invalid date or amount.') from e
+                raise ValueError(f'Row {source_row}: invalid date or amount.') from e
             desc = raw[m['description']].strip()
             if not desc or len(desc) > 2000:
-                raise ValueError(f'Row {index + 2}: description is empty or too long.')
-            key = (account, date, desc, cents)
-            rows.append({'source_row': index + 2, 'account': account, 'date': date,
-                         'description': desc, 'amount_cents': cents, 'possible_duplicate': key in existing})
+                raise ValueError(f'Row {source_row}: description is empty or too long.')
+            rows.append({'source_row': source_row, 'account': account, 'date': date,
+                         'description': desc, 'amount_cents': cents,
+                         'possible_duplicate': (date, desc, cents) in existing})
         if not rows:
             raise ValueError('No transaction rows found.')
         # Exact file replay is blocked irrespective of mapping changes.
-        digest = hashlib.sha256((account + '\0' + source).encode()).hexdigest()
+        digest = hashlib.sha256((account + '\0' + source_text).encode()).hexdigest()
         replay = bool(self.db.execute('SELECT 1 FROM imports WHERE digest=?', (digest,)).fetchone())
         self.previews = {k: v for k, v in self.previews.items() if time.monotonic() - v['created'] < 900}
         if len(self.previews) >= 10:
             self.previews.pop(next(iter(self.previews)))
         token = secrets.token_urlsafe(24)
         self.previews[token] = dict(rows=rows, source=source, account=account, mapping=m,
-                                    digest=digest, created=time.monotonic())
+                                    digest=digest, revision=revision, created=time.monotonic())
         return dict(token=token, rows=rows, already_imported=replay)
+
+    def account_revision(self, account):
+        return self.db.execute('SELECT max(id) FROM imports WHERE account=?', (account,)).fetchone()[0]
 
     def commit(self, token, selected):
         p = self.previews.get(token)
@@ -99,16 +137,19 @@ class Ledger:
             raise ValueError('Preview expired. Preview the file again.')
         if not isinstance(selected, list) or not selected or any(type(i) is not int or i < 0 or i >= len(p['rows']) for i in selected) or len(set(selected)) != len(selected):
             raise ValueError('Select valid, distinct rows.')
-        try:
-            with self.db:
-                batch = self.db.execute('INSERT INTO imports(digest,account,source,mapping) VALUES(?,?,?,?)',
-                    (p['digest'], p['account'], p['source'], json.dumps(p['mapping']))).lastrowid
-                for i in selected:
-                    row = p['rows'][i]
-                    self.db.execute('INSERT INTO transactions(import_id,source_row,account,date,description,amount_cents) VALUES(?,?,?,?,?,?)',
-                        (batch, row['source_row'], row['account'], row['date'], row['description'], row['amount_cents']))
-        except sqlite3.IntegrityError as e:
-            raise ValueError('This file was already imported for this account.') from e
+        with self.db:
+            # Check under the write lock so another app instance cannot slip a commit in.
+            self.db.execute('BEGIN IMMEDIATE')
+            if self.db.execute('SELECT 1 FROM imports WHERE digest=?', (p['digest'],)).fetchone():
+                raise ValueError('This file was already imported for this account.')
+            if p['revision'] != self.account_revision(p['account']):
+                raise ValueError('This account changed since preview. Preview the file again to review duplicates.')
+            batch = self.db.execute('INSERT INTO imports(digest,account,source,mapping) VALUES(?,?,?,?)',
+                (p['digest'], p['account'], p['source'], json.dumps(p['mapping']))).lastrowid
+            for i in selected:
+                row = p['rows'][i]
+                self.db.execute('INSERT INTO transactions(import_id,source_row,account,date,description,amount_cents) VALUES(?,?,?,?,?,?)',
+                    (batch, row['source_row'], row['account'], row['date'], row['description'], row['amount_cents']))
         del self.previews[token]
         return {'imported': len(selected)}
 
@@ -132,8 +173,13 @@ class Ledger:
         return {'updated': transaction_id}
 
     def summary(self, month='', include_irregular=False):
+        return self.report(month, include_irregular)['summary']
+
+    def report(self, month='', include_irregular=False, only_pending=False):
         if month:
             try:
+                if not re.fullmatch(r'[0-9]{4}-[0-9]{2}', month):
+                    raise ValueError
                 datetime.strptime(month + '-01', '%Y-%m-%d')
             except ValueError as e:
                 raise ValueError('Month must be YYYY-MM.') from e
@@ -142,5 +188,7 @@ class Ledger:
         for r in rows:
             if r['kind'] == 'expense' and (include_irregular or not r['irregular']):
                 categories[r['category']] = categories.get(r['category'], 0) - r['amount_cents']
-        return {'categories': categories, 'total_cents': sum(categories.values()),
-                'unreviewed_count': sum(r['kind'] == 'unreviewed' for r in rows), 'mode': 'actual'}
+        pending = [r for r in rows if r['kind'] == 'unreviewed']
+        summary = {'categories': categories, 'total_cents': sum(categories.values()),
+                   'unreviewed_count': len(pending), 'mode': 'actual'}
+        return {'summary': summary, 'transactions': pending if only_pending else rows}

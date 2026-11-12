@@ -47,7 +47,7 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(len(self.l.transactions()), 3)
 
     def test_invalid_row_aborts_whole_preview(self):
-        for amount in ('NaN', 'Infinity', '1.001', 'oops', '1e3', '"1,2"'):
+        for amount in ('NaN', 'Infinity', '1.001', 'oops', '1e3', '"1,2"', '1$2', '$$12'):
             with self.assertRaises(ValueError):
                 self.l.preview('Date,Description,Amount\n2026-01-01,Shop,-2\n2026-01-02,Bad,' + amount + '\n', 'Amex', {})
         self.assertEqual(self.l.transactions(), [])
@@ -80,3 +80,47 @@ class AccountingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.l.commit(p['token'], [0, 4])
         self.assertEqual(self.l.transactions(), [])
+
+    def test_malformed_csv_cannot_swallow_later_rows(self):
+        for source, line in [
+            ('Date,Description,Amount,"Notes\n', 1),
+            ('Date,Description,Amount,Notes\n2026-01-01,Shop,-20,"unclosed\n2026-01-02,Bus,-3,ok\n', 2),
+        ]:
+            with self.subTest(line=line), self.assertRaisesRegex(ValueError, f'Row {line}: malformed'):
+                self.l.preview(source, 'Amex', {})
+        self.assertEqual(self.l.transactions(), [])
+
+    def test_source_row_tracks_physical_line_and_quoted_tab_does_not_select_tsv(self):
+        preview = self.add('Date,Description,Amount,"Notes\tExtra"\r'
+                           '2026-01-01,Shop,-20,"line one\rline two"\r'
+                           '\r2026-01-02,Bus,-3,ok\r')
+        self.assertEqual([row['source_row'] for row in preview['rows']], [2, 5])
+
+    def test_new_commit_requires_fresh_preview_even_across_connections(self):
+        first = 'Date,Description,Amount\n2026-01-01,Shop,-20\n'
+        overlap = first + '2026-01-02,Bus,-3\n'
+        stale = self.l.preview(overlap, 'Amex', {})
+        self.assertFalse(stale['rows'][0]['possible_duplicate'])
+        other = Ledger(self.path)
+        try:
+            unrelated = self.l.preview(first, 'Checking', {})
+            p = other.preview(first, 'Amex', {})
+            other.commit(p['token'], [0])
+            with self.assertRaisesRegex(ValueError, 'changed since preview'):
+                self.l.commit(stale['token'], [0, 1])
+            self.l.commit(unrelated['token'], [0])
+            fresh = self.l.preview(overlap, 'Amex', {})
+            self.assertTrue(fresh['rows'][0]['possible_duplicate'])
+            self.l.commit(fresh['token'], [0, 1])
+            self.assertEqual(len(self.l.transactions()), 4)
+        finally:
+            other.db.close()
+
+    def test_bom_is_compatible_with_existing_replay_detection(self):
+        source = 'Date,Description,Amount\n2026-01-01,Café,-20\n'
+        self.add(source)
+        self.assertTrue(self.l.preview('\ufeff' + source, 'Amex', {})['already_imported'])
+
+    def test_invalid_month_cannot_silently_return_empty_report(self):
+        with self.assertRaisesRegex(ValueError, 'YYYY-MM'):
+            self.l.summary('2026-1')

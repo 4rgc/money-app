@@ -5,7 +5,7 @@
   "description": "Local-only personal budgeting app",
   "scripts": {
     "start": "python3 -m money.server",
-    "test": "python3 -m unittest discover -s tests -v",
+    "test": "python3 -m unittest discover -s tests -v && node --test tests/test_app.cjs",
     "spec:validate": "openspec validate build-budget-tracker --strict",
     "spec:status": "openspec status --change build-budget-tracker"
   },

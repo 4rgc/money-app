@@ -13,6 +13,8 @@ WEB = Path(__file__).resolve().parent.parent / 'web'
 
 def handler_for(ledger, origin):
     class Handler(BaseHTTPRequestHandler):
+        timeout = 2
+
         def log_message(self, *_):
             pass  # Never log financial payloads or URL query strings.
 
@@ -32,15 +34,18 @@ def handler_for(ledger, origin):
                 return self.send(403, {'error': 'Invalid host.'})
             if self.headers.get('Sec-Fetch-Site') == 'cross-site':
                 return self.send(403, {'error': 'Cross-site access denied.'})
-            parsed = urlsplit(self.path)
             try:
+                parsed = urlsplit(self.path)
                 if write:
                     if self.headers.get('Origin') != origin or self.headers.get('Content-Type') != 'application/json':
                         return self.send(403, {'error': 'Same-origin JSON requests required.'})
                     size = int(self.headers.get('Content-Length', '0'))
-                    if not 0 < size <= 3_000_000:
+                    if not 0 < size <= 12_016_384:
                         return self.send(413, {'error': 'Request exceeds size limit.'})
-                    data = json.loads(self.rfile.read(size))
+                    raw = self.rfile.read(size)
+                    if len(raw) != size:
+                        raise ValueError('Incomplete request body.')
+                    data = json.loads(raw.decode('utf-8'))
                     if not isinstance(data, dict):
                         raise ValueError('Expected a JSON object.')
                     if parsed.path == '/api/preview':
@@ -54,15 +59,21 @@ def handler_for(ledger, origin):
                     return self.send(200, result)
                 if parsed.path == '/api/transactions':
                     return self.send(200, ledger.transactions())
-                if parsed.path == '/api/summary':
+                if parsed.path in ('/api/summary', '/api/report'):
                     q = parse_qs(parsed.query)
-                    return self.send(200, ledger.summary(q.get('month', [''])[0], q.get('all', ['0'])[0] == '1'))
+                    month = q.get('month', [''])[0]
+                    include_irregular = q.get('all', ['0'])[0] == '1'
+                    if parsed.path == '/api/summary':
+                        return self.send(200, ledger.summary(month, include_irregular))
+                    return self.send(200, ledger.report(month, include_irregular, q.get('pending', ['0'])[0] == '1'))
                 files = {'/': ('index.html', 'text/html; charset=utf-8'),
                          '/app.js': ('app.js', 'application/javascript'), '/style.css': ('style.css', 'text/css')}
                 if parsed.path in files:
                     name, mime = files[parsed.path]
                     return self.send(200, (WEB / name).read_bytes(), mime)
                 return self.send(404, {'error': 'Not found.'})
+            except (TimeoutError, ConnectionError):
+                self.close_connection = True
             except (ValueError, KeyError, TypeError) as e:
                 self.send(400, {'error': str(e)})
             except Exception:
@@ -84,9 +95,9 @@ def main():
     os.umask(0o077)
     args.db.parent.mkdir(parents=True, exist_ok=True)
     ledger = Ledger(args.db)
-    origin = f'http://127.0.0.1:{args.port}'
-    server = HTTPServer(('127.0.0.1', args.port), handler_for(ledger, origin))
-    server.timeout = 30
+    server = HTTPServer(('127.0.0.1', args.port), BaseHTTPRequestHandler)
+    origin = f'http://127.0.0.1:{server.server_port}'
+    server.RequestHandlerClass = handler_for(ledger, origin)
     print(f'Money app: {origin} — local only. Ctrl+C to stop.', flush=True)
     try:
         server.serve_forever()

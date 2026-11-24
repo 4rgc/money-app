@@ -1,5 +1,8 @@
 node_modules/
+.venv-build/
 data/
+/dataset/
+/frontend/dist/
 __pycache__/
 *.pyc
 .env
@@ -19,3 +22,5 @@ __pycache__/
 # Playwright output
 /test-results/
 /playwright-report/
+**/test-results/
+**/playwright-report/

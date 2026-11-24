@@ -16,9 +16,14 @@ test('selected statement rows are saved and feed the spending report', async ({p
   await expect(row(page, 'Japan cafe')).toBeVisible();
   await expect(row(page, 'Excluded charge')).toHaveCount(0);
   await expect(page.locator('#pending')).toHaveText('2');
+  await expect(page.locator('#total-label')).toContainText('INCOMPLETE');
+  await expect(row(page, 'Grocer').getByLabel('Transaction type')).toHaveValue('expense');
+  await expect(row(page, 'Japan cafe').getByLabel('Transaction type')).toHaveValue('expense');
+  await expect(page.locator('#total')).toHaveText('$35.00');
 
   await review(row(page, 'Grocer'), 'Groceries');
-  await expect(page.locator('#total')).toHaveText('$24.75');
+  await expect(page.locator('#pending')).toHaveText('1');
+  await expect(page.locator('#total')).toHaveText('$35.00');
   await review(row(page, 'Japan cafe'), 'Dining', {irregular: true});
   await expect(page.locator('#pending')).toHaveText('0');
   await expect(page.locator('#total')).toHaveText('$24.75');
@@ -100,6 +105,7 @@ test.describe('existing statement history', () => {
     await preview(page, statement('2026-11-02,Coffee Shop,-9.00'));
     await commitButton(page).click();
     await expect(row(page, 'Coffee Shop')).toBeVisible();
+    await expect(row(page, 'Coffee Shop').getByLabel('Transaction type')).toHaveValue('expense');
     await expect(page.locator('#pending')).toHaveText('1');
   });
 
@@ -113,7 +119,7 @@ test.describe('existing statement history', () => {
     await expect(row(page, 'Existing cafe')).toHaveCount(2);
     await expect(row(page, 'Existing cafe').filter({hasText: 'Second card'})).toBeVisible();
     await expect(page.locator('#pending')).toHaveText('1');
-    await expect(page.locator('#total')).toHaveText('$5.00');
+    await expect(page.locator('#total')).toHaveText('$10.00');
   });
 
   test('a competing import invalidates duplicate decisions in an older preview', async ({page, context}) => {
@@ -158,6 +164,7 @@ test('a mapped TSV upload handles a BOM, quoted multiline text, and reversed exp
   await commitButton(page).click();
   const cafe = row(page, 'Café');
   await expect(cafe).toContainText('Toronto');
+  await expect(cafe.getByLabel('Transaction type')).toHaveValue('expense');
   await review(cafe, 'Dining');
   await expect(page.locator('#total')).toHaveText('$12.34');
 });

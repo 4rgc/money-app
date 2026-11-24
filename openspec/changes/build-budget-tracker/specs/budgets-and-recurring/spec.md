@@ -11,8 +11,8 @@ The system SHALL show category and total spending, actual/prorated modes, regula
 The system SHALL support optional monthly category targets and over/under amounts without requiring every category to have a target. Regular targets SHALL compare regular spending on the chosen reporting basis.
 
 #### Scenario: Untargeted category
-- **WHEN** the user sets a Food target but no Transit target
-- **THEN** both categories remain visible and only Food shows target variance
+- **WHEN** the user sets a Dining target but no Transportation target
+- **THEN** both categories remain visible and only Dining shows target variance
 
 ### Requirement: Define remaining money
 The system SHALL distinguish actual-period remaining money from planned budget capacity. Actual remaining SHALL be net take-home deposits minus confirmed external savings contributions and all net expenses on the selected basis; payroll RRSP SHALL not be deducted twice. Gross salary alone SHALL not determine spendable cash.

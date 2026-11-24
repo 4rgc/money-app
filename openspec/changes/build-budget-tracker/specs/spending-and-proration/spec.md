@@ -3,9 +3,9 @@
 ### Requirement: Keep independent dimensions
 The system SHALL retain category independently from regular/irregular classification and optional group, default category analysis to regular-only, and allow an all-spending view.
 
-#### Scenario: Food during travel
-- **WHEN** a Food expense is tagged irregular and Japan trip
-- **THEN** it remains Food but does not inflate regular Food totals
+#### Scenario: Dining during travel
+- **WHEN** a Dining expense is tagged irregular and Japan trip
+- **THEN** it remains Dining but does not inflate regular Dining totals
 
 ### Requirement: Prorate irregular groups
 The system SHALL allocate a trip total equally across all twelve months of its starting calendar year. Actual mode SHALL use transaction dates. Planned and actual amounts SHALL never be added together.
@@ -26,7 +26,7 @@ The system SHALL not require category-level trip plans. Known actual category am
 
 #### Scenario: Future trip estimate
 - **WHEN** a future trip has a 2400 plan and no transactions
-- **THEN** overall prorated planning includes 200 per month without adding fictional Food spending
+- **THEN** overall prorated planning includes 200 per month without adding fictional Dining spending
 
 ### Requirement: Prorate annual recurring costs
 The system SHALL keep annual subscriptions and bills regular while allocating them across their twelve-month billing period in prorated mode, replacing rather than adding their actual charges.

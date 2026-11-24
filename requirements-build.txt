@@ -1,0 +1,2 @@
+# Data-build dependency only; the money app runtime remains Python stdlib-only.
+duckdb==2.0.0

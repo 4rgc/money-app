@@ -5,7 +5,7 @@ The system SHALL let users link refunds or reimbursements to one or more origina
 
 #### Scenario: Shared restaurant bill
 - **WHEN** a 100 reimbursement is linked to a 200 restaurant expense
-- **THEN** net Food spending becomes 100 and both original records remain intact
+- **THEN** net Dining spending becomes 100 and both original records remain intact
 
 ### Requirement: Attribute to original expense
 The system SHALL apply linked offsets to the original expense month and inherit its category, regularity and group. A separate cash-flow dashboard SHALL not be required.

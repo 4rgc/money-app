@@ -1,0 +1,151 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Alert } from "@/components/ui/alert"
+import { ScrollRegion } from "@/components/shared/ScrollRegion"
+import { formatCadCents } from "@/lib/money/cad"
+import { useImportsSession } from "./session"
+import { PreviewRows } from "./PreviewRows"
+import { AccountSetup } from "./AccountSetup"
+import { useControlFocus } from "./use-control-focus"
+export { ImportsSessionProvider } from "./session"
+
+const steps = ["File and account", "Mapping", "Preview", "Final check"]
+const finalWarning = "Importing only selected rows still finalizes this exact file for this account. Exact replay is blocked, including omitted rows. To recover omitted rows, use a distinct export and review overlaps. There is no import undo."
+
+export function ImportsScreen() {
+  const { store, state } = useImportsSession()
+  const { setup, step, preview, selected, busy, operation } = state
+  const heading = useRef<HTMLHeadingElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const checkAccount = useRef<HTMLButtonElement>(null)
+  const retryAccount = useRef<HTMLButtonElement>(null)
+  const recoveryFocus = useControlFocus()
+  const [accountRecovery, setAccountRecovery] = useState<{ action: "check" | "retry"; operation_id: string } | null>(null)
+  const creationPhase = state.creation?.phase
+  useLayoutEffect(() => {
+    if (!accountRecovery || creationPhase === "pending" || creationPhase === "checking") return
+    const active = document.activeElement === document.body ? null : document.activeElement
+    if (recoveryFocus.current.takeSettled(active) && document.hasFocus()) {
+      const account = root.current?.querySelector<HTMLSelectElement>("#import-account")
+      const destination = creationPhase === "absent" ? retryAccount.current :
+        creationPhase === "uncertain" ? checkAccount.current :
+          account && !account.disabled ? account : heading.current
+      if (destination && !("disabled" in destination && destination.disabled)) destination.focus()
+    }
+  }, [accountRecovery, creationPhase, recoveryFocus])
+  const startAccountRecovery = (origin: HTMLElement, action: "check" | "retry") => {
+    if (!state.creation) return
+    if (document.activeElement === origin) recoveryFocus.current.begin(origin, "account")
+    setAccountRecovery({ action, operation_id: state.creation.operation_id })
+    if (action === "check") void store.recoverAccountCreation()
+    else void store.retryAccountCreation()
+  }
+  const previousStep = useRef(step)
+  useEffect(() => { void store.loadAccounts() }, [store])
+  useEffect(() => {
+    if (previousStep.current !== step) heading.current?.focus()
+    previousStep.current = step
+  }, [step])
+  const locked = !!operation || busy === "commit" || busy === "recovery"
+  return <div ref={root} className="min-w-0 max-w-4xl space-y-6 wrap-anywhere">
+    <p className="text-muted-foreground">Import UTF-8 CSV/TSV locally, up to 2 MB and 10,000 rows. Generic column mapping is not validated bank-specific support. PDF import is unavailable.</p>
+    <ol aria-label="Import stages" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2">
+      {steps.map((title, index) => <li key={title} aria-current={index === step ? "step" : undefined}
+        className={`rounded border p-2 text-sm ${index === step ? "border-primary font-semibold" : "text-muted-foreground"}`}>{index + 1}. {title}</li>)}
+    </ol>
+    <div role="status" className="break-words">{state.notice}</div>
+    {state.error && <Alert variant="destructive" className="break-words">{state.error}</Alert>}
+    {state.accountError && <Alert variant="destructive" className="break-words">{state.accountError}</Alert>}
+    <div role="status" className="break-words">{state.accountNotice}</div>
+    {state.creation && <section aria-label="Account creation" className="space-y-3 rounded border p-4">
+      <h2 className="font-semibold">Account creation</h2>
+      <p className="break-words">Submitted name: {state.creation.name}</p>
+      {(state.creation.phase === "pending" || state.creation.phase === "checking") &&
+        <p role="status">{state.creation.phase === "pending" ? "Saving account…" : "Checking saved account creation…"}</p>}
+      <p>The submitted name is frozen until this exact operation is resolved. Account creation is separate from importing transactions.</p>
+      {(state.creation.phase === "uncertain" || state.creation.phase === "checking") &&
+        <Button ref={checkAccount} variant="outline" className="min-h-11 whitespace-normal border-foreground/60 dark:border-foreground/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground focus-visible:outline-offset-2 focus-visible:ring-0"
+          disabled={state.creation.phase === "checking"}
+          onClick={event => startAccountRecovery(event.currentTarget, "check")}>Check saved account creation</Button>}
+      {(state.creation.phase === "absent" || (state.creation.phase === "pending" &&
+        accountRecovery?.action === "retry" && accountRecovery.operation_id === state.creation.operation_id)) &&
+        <Button ref={retryAccount} variant="outline" className="min-h-11 whitespace-normal border-foreground/60 dark:border-foreground/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground focus-visible:outline-offset-2 focus-visible:ring-0"
+          disabled={locked || state.creation.phase === "pending"}
+          onClick={event => startAccountRecovery(event.currentTarget, "retry")}>Retry account creation</Button>}
+    </section>}
+    {locked && <p>Submitted setup is read-only until the import outcome is verified. Back is available for inspection only.</p>}
+    {operation && <section aria-label="Unresolved import" className="space-y-3 rounded border p-4">
+      <h2 className="font-semibold">Submitted import — verification required</h2>
+      <p className="break-words">{operation.setup.filename} · {operation.setup.account} · {operation.selected.length} selected rows</p>
+      <p>The submitted source, mapping and selection are frozen independently of any setup edits. No new import can be submitted until this outcome is checked.</p>
+       <details><summary className="cursor-pointer">Submitted source and selection</summary>
+         <p>Source rows: {operation.selected.map(index => operation.preview.rows[index].source_row).join(", ")}</p>
+         <ScrollRegion label="Submitted import mapping" reserve={80}><pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(operation.setup.mapping, null, 2)}</pre></ScrollRegion>
+         <ScrollRegion label="Submitted raw source" reserve={80}><pre className="whitespace-pre-wrap break-all text-xs">{operation.setup.source}</pre></ScrollRegion>
+      </details>
+      <Button disabled={!!busy} onClick={() => void store.recover()}>Check saved ledger</Button>
+    </section>}
+    <section className="space-y-4" aria-labelledby="import-stage">
+      <h2 id="import-stage" ref={heading} tabIndex={-1} className="text-lg font-semibold outline-offset-4">{steps[step]}</h2>
+      {step === 0 && <fieldset disabled={locked} className="min-w-0 space-y-4">
+        <div className="space-y-2"><Label htmlFor="import-file">Statement file</Label>
+          <Input id="import-file" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" className="min-w-0"
+            onChange={event => void store.setFile(event.target.files?.[0])} />
+          <p className="break-all text-sm text-muted-foreground">{setup.filename ? `Current file: ${setup.filename}` : "Choose a local statement. No data leaves this app."}</p>
+        </div>
+        <AccountSetup locked={locked} />
+        {busy === "file" && <p role="status">Reading UTF-8 file…</p>}
+      </fieldset>}
+      {step === 1 && <fieldset disabled={locked} className="min-w-0 space-y-4">
+        <p>Enter exact header names, including case. The server validates the entire file; errors reject all rows. Correct the mapping or upload a corrected file — rows cannot be edited here.</p>
+        <div className="grid gap-4 sm:grid-cols-3">{(["date", "description", "amount"] as const).map(key =>
+          <div key={key} className="min-w-0 space-y-2"><Label htmlFor={`import-${key}`}>{key === "date" ? "Date column" : key === "description" ? "Description column" : "Amount column"}</Label>
+            <Input id={`import-${key}`} value={setup.mapping[key]} onChange={event => store.setMapping({ [key]: event.target.value })} /></div>)}</div>
+        <div className="space-y-2"><Label htmlFor="import-date-format">Date format</Label>
+          <select id="import-date-format" className="w-full rounded border bg-background p-2 text-sm" value={setup.mapping.date_format}
+            onChange={event => store.setMapping({ date_format: event.target.value })}>
+            <option value="%Y-%m-%d">YYYY-MM-DD</option><option value="%m/%d/%Y">MM/DD/YYYY</option><option value="%d/%m/%Y">DD/MM/YYYY</option>
+          </select></div>
+        <div className="space-y-2"><Label htmlFor="import-sign">Expense amounts in source</Label>
+          <select id="import-sign" className="w-full rounded border bg-background p-2 text-sm" value={String(setup.mapping.expense_positive)}
+            onChange={event => store.setMapping({ expense_positive: event.target.value === "true" })}>
+            <option value="false">Negative amounts are expenses</option><option value="true">Positive amounts are expenses</option>
+          </select></div>
+        <div className="space-y-2"><Label htmlFor="import-institution">Institution identifier (optional)</Label>
+          <Input id="import-institution" maxLength={100} value={setup.mapping.institution} onChange={event => store.setMapping({ institution: event.target.value })} /></div>
+      </fieldset>}
+      {step >= 2 && preview && <>
+        <p className="break-words">{setup.filename} · {setup.account}</p>
+         <details><summary className="cursor-pointer">Original file evidence</summary>
+           <ScrollRegion label="Original raw file source" reserve={80}><pre className="whitespace-pre-wrap break-all text-xs">{setup.source}</pre></ScrollRegion>
+        </details>
+        {preview.already_imported && <Alert>This file was already imported for this account. Exact replay is blocked. {finalWarning}</Alert>}
+        <p>{selected.length} selected · {preview.rows.length - selected.length} skipped · {preview.rows.length} source rows</p>
+        {step === 2 && <>
+          <p className="text-sm text-muted-foreground">Possible historical overlaps start unchecked; select only if they are real additional purchases. Identical purchases within this file remain distinct. Check normalized dates and signed CAD amounts.</p>
+          <PreviewRows preview={preview} selected={selected} disabled={locked || preview.already_imported} toggle={index => store.toggle(index)} />
+        </>}
+        {step === 3 && <>
+          <Alert>{finalWarning}</Alert>
+          <p>Negative normalized amounts default to Expense, positive to Income; zero remains Unreviewed. Review transfers, investment trades and contributions in Transactions — they are not spending.</p>
+          <details><summary className="cursor-pointer">Selected rows and mapping</summary>
+             <ScrollRegion label="Selected import mapping" reserve={80}><pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(setup.mapping, null, 2)}</pre></ScrollRegion>
+             <ScrollRegion label="Selected rows" reserve={80}><ul className="space-y-2">{selected.map(index => { const row = preview.rows[index]; return <li key={index} className="break-words">
+               Source row {row.source_row}: {row.date} · {row.description} · {formatCadCents(row.amount_cents)} CAD
+             </li> })}</ul></ScrollRegion>
+          </details>
+        </>}
+      </>}
+      {step >= 2 && !preview && !operation && !state.notice && <p>No valid preview. Go back to Mapping and preview the current setup.</p>}
+      <div className="flex flex-wrap gap-2">
+        {step > 0 && <Button variant="outline" onClick={() => store.back()}>Back</Button>}
+        {step < 3 && <Button disabled={!!busy || locked || (step === 2 && (!preview || preview.already_imported))}
+          onClick={() => void store.continue()}>{busy === "preview" ? "Loading preview…" : "Continue"}</Button>}
+        {step === 3 && preview && <Button disabled={!!busy || locked || preview.already_imported || !selected.length}
+          onClick={() => void store.commit()}>{busy === "commit" ? "Importing…" : "Import selected rows"}</Button>}
+      </div>
+    </section>
+  </div>
+}

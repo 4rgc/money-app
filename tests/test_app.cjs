@@ -9,10 +9,16 @@ class Element {
   children = [];
   dataset = {};
   classList = {toggle() {}};
+  attributes = {};
   value = '';
   checked = false;
   disabled = false;
   textContent = '';
+  hidden = false;
+  open = false;
+  addEventListener(name, listener) { this['on' + name] = listener; }
+  querySelector() { return new Element(); }
+  querySelectorAll() { return []; }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
 }
@@ -28,6 +34,15 @@ function startApp() {
   runInNewContext(script, {
     document: {getElementById: get, createElement: () => new Element()},
     fetch(url, options) {
+      if (url === '/api/categorization/info') {
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: async () => ({
+            model: 'fictional-local-model',
+            sources: {ledger: {rows: 0, proposed: 0}, samples: {rows: 0, proposed: 0}},
+          }),
+        });
+      }
       return new Promise((resolve, reject) => requests.push({
         url, options, reject, resolve: (data, status = 200) => resolve({ok: status < 400, status, json: async () => data}),
       }));

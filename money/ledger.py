@@ -9,6 +9,10 @@ from collections import Counter
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
+from money.schema import migrate
+from money import accounts, merchant_rules
+from money.merchant_decision import resolve_merchant
+from money import merchant_matching
 from money.tabular import read_statement
 
 
@@ -16,26 +20,26 @@ class ReviewConflict(ValueError):
     """The saved review changed after the editor loaded it."""
 
 
+class TransactionSourceNotFound(LookupError):
+    """No transaction exists for the requested source evidence."""
+
+
+class TransactionSourceUnavailable(ValueError):
+    """Retained legacy evidence cannot be read safely."""
+
+
 class Ledger:
-    def __init__(self, path):
+    def __init__(self, path, merchant_index_path=None):
+        self.merchant_index_path = str(merchant_index_path) if merchant_index_path else None
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.previews = {}
-        self.db.executescript('''
-            CREATE TABLE IF NOT EXISTS imports (
-                id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL,
-                account TEXT NOT NULL, source TEXT NOT NULL, mapping TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS import_coverage (
-                import_id INTEGER PRIMARY KEY REFERENCES imports(id),
-                omitted_by_month TEXT);
-            CREATE TABLE IF NOT EXISTS transactions (
-                id INTEGER PRIMARY KEY, import_id INTEGER NOT NULL REFERENCES imports(id),
-                source_row INTEGER NOT NULL, account TEXT NOT NULL, date TEXT NOT NULL,
-                description TEXT NOT NULL, amount_cents INTEGER NOT NULL,
-                category TEXT NOT NULL DEFAULT 'Uncategorized',
-                kind TEXT NOT NULL DEFAULT 'unreviewed',
-                irregular INTEGER NOT NULL DEFAULT 0, group_name TEXT NOT NULL DEFAULT '');
-        ''')
+        try:
+            self.db.execute('PRAGMA foreign_keys = ON')
+            migrate(self.db)
+        except Exception:
+            self.db.close()
+            raise
         self._restore_import_coverage()
 
     def _restore_import_coverage(self):
@@ -68,20 +72,111 @@ class Ledger:
                 self.db.execute('INSERT OR IGNORE INTO import_coverage VALUES(?,?)', (batch['id'], coverage))
 
     def transactions(self):
-        return [dict(r) for r in self.db.execute('SELECT * FROM transactions ORDER BY date DESC,id DESC')]
+        rows = [dict(r) for r in self.db.execute('''SELECT t.*,
+            d.status AS classification_status, d.merchant_source, d.merchant_id,
+            d.merchant_name, d.category_provenance
+            FROM transactions t LEFT JOIN classification_decisions d
+              ON d.transaction_id=t.id ORDER BY t.date DESC,t.id DESC''')]
+        for row in rows:
+            row.pop('review_version', None)
+            row.pop('account_id', None)
+            if row['classification_status'] is None:
+                for key in ('classification_status', 'merchant_source', 'merchant_id',
+                            'merchant_name', 'category_provenance'):
+                    del row[key]
+        return rows
 
-    def preview(self, source, account, mapping):
+    def transaction_source(self, transaction_id):
+        """Read one retained source row without changing source or review data."""
+        if type(transaction_id) is not int or not 1 <= transaction_id <= 2**53 - 1:
+            raise ValueError('Transaction ID must be a positive safe integer.')
+        row = self.db.execute('''SELECT t.id,t.import_id,t.account,t.source_row,
+            i.source,i.mapping FROM transactions t
+            LEFT JOIN imports i ON i.id=t.import_id WHERE t.id=?''',
+            (transaction_id,)).fetchone()
+        if row is None:
+            raise TransactionSourceNotFound('Transaction not found.')
+        try:
+            mapping = json.loads(row['mapping'])
+            if not isinstance(mapping, dict):
+                raise ValueError()
+            columns = [mapping[key] for key in ('date', 'description', 'amount')]
+            if any(not isinstance(column, str) for column in columns) or len(set(columns)) != 3:
+                raise ValueError()
+            headers, records = read_statement(row['source'].removeprefix('\ufeff'), set(columns))
+            values = next(values for line, values in records if line == row['source_row'])
+        except (ValueError, TypeError, KeyError, AttributeError, StopIteration):
+            # Parser errors can contain source headers. Never expose them here.
+            raise TransactionSourceUnavailable('Original source evidence is unavailable.') from None
+        return {'transaction_id': row['id'], 'import_id': row['import_id'],
+                'account': row['account'], 'source_row': row['source_row'],
+                'headers': headers, 'values': values, 'mapping': mapping}
+
+    def create_merchant(self, name, country=''):
+        with self.db:
+            return merchant_rules.create_merchant(self.db, name, country)
+
+    def user_merchants(self):
+        return [dict(source='user', id=str(row['id']), name=row['canonical_name'],
+                     country=row['country'])
+                for row in self.db.execute(
+                    'SELECT id,canonical_name,country FROM user_merchants ORDER BY canonical_name,id')]
+
+    def save_merchant_rule(self, **rule):
+        with self.db:
+            return merchant_rules.save_rule(self.db, **rule)
+
+    def resolve_merchant_rule(self, description, *, account='', institution='', merchant=None):
+        return merchant_rules.resolve(self.db, description, account=account,
+                                      institution=institution, merchant=merchant)
+
+    def resolve_merchant_decision(self, description, index, *, account='', institution='',
+                                  country=None, adapter=None, history=None, limit=10,
+                                  retrieval=None, merchant=None):
+        rule = self.resolve_merchant_rule(description, account=account, institution=institution,
+                                           merchant=merchant)
+        if rule and rule['status'] == 'review':
+            return {'status': 'review', 'intent': 'uncertain', 'candidate_id': None,
+                    'reason': rule['reason'], 'auto_accepted': False,
+                    'provenance': 'user_rule', 'category': rule.get('category'),
+                    'category_provenance': 'user_rule' if rule.get('category') else None}
+        confirmed = None
+        if rule and rule.get('merchant'):
+            merchant = rule['merchant']
+            confirmed = {'status': 'confirmed',
+                         'candidate_id': (merchant['id'] if merchant['source'] == 'public'
+                                          else f"user:{merchant['id']}"),
+                         'reason': 'confirmed_user_rule'}
+        result = resolve_merchant(description, index, country=country, confirmed=confirmed,
+                                  adapter=adapter, history=history, limit=limit,
+                                  retrieval=retrieval)
+        result['category'] = rule.get('category') if rule else None
+        result['category_provenance'] = 'user_rule' if rule and rule.get('category') else None
+        return result
+
+    def accounts(self):
+        return accounts.list_accounts(self.db)
+
+    def create_account(self, name, operation_id):
+        return accounts.create(self.db, name, operation_id)
+
+    def account_creation(self, operation_id):
+        return accounts.creation(self.db, operation_id)
+
+    def preview(self, source, account=None, mapping=None, *, account_id=None):
         if not isinstance(source, str) or len(source.encode()) > 2_000_000:
             raise ValueError('Import must be UTF-8 CSV/TSV, at most 2 MB.')
-        if not isinstance(account, str) or not account.strip() or len(account) > 100:
-            raise ValueError('Enter an account name (up to 100 characters).')
-        account = account.strip()
+        destination = accounts.destination(self.db, account, account_id)
+        account = destination['name']
         if not isinstance(mapping, dict):
             raise ValueError('Invalid mapping.')
         m = {'date': 'Date', 'description': 'Description', 'amount': 'Amount',
-             'date_format': '%Y-%m-%d', 'expense_positive': False, **mapping}
+             'date_format': '%Y-%m-%d', 'expense_positive': False,
+             'institution': '', **mapping}
         if type(m['expense_positive']) is not bool or any(not isinstance(m[k], str) for k in ('date', 'description', 'amount')):
             raise ValueError('Invalid column mapping or sign convention.')
+        if not isinstance(m['institution'], str) or len(m['institution']) > 100:
+            raise ValueError('Institution must be an explicit identifier up to 100 characters.')
         if m['date_format'] not in ('%Y-%m-%d', '%m/%d/%Y', '%d/%m/%Y'):
             raise ValueError('Select a supported date format.')
         # Keep the source intact while accepting a UTF-8 BOM and all CSV newline conventions.
@@ -92,7 +187,8 @@ class Ledger:
         fields, records = read_statement(source_text, required)
         revision = self.account_revision(account)
         existing = {tuple(r) for r in self.db.execute(
-            'SELECT date, description, amount_cents FROM transactions WHERE account=?', (account,))}
+            'SELECT date, description, amount_cents FROM transactions WHERE account_id=?',
+            (destination['id'],))}
         rows = []
         for source_row, values in records:
             raw = dict(zip(fields, values))
@@ -116,11 +212,31 @@ class Ledger:
             desc = raw[m['description']].strip()
             if not desc or len(desc) > 2000:
                 raise ValueError(f'Row {source_row}: description is empty or too long.')
+            merchant_context = merchant_matching.ledger_context(raw)
+            country = merchant_context['country']
             rows.append({'source_row': source_row, 'account': account, 'date': date,
-                         'description': desc, 'amount_cents': cents,
-                         'possible_duplicate': (date, desc, cents) in existing})
+                          'description': desc, 'amount_cents': cents,
+                          'possible_duplicate': (date, desc, cents) in existing,
+                           '_merchant_context': merchant_context})
         if not rows:
             raise ValueError('No transaction rows found.')
+        if self.merchant_index_path:
+            from money.merchant_index import branch_proof_is_current
+            place_cache={}
+            for row in rows:
+                context=row['_merchant_context']
+                direction=('outflow' if row['amount_cents']<0 else
+                           'inflow' if row['amount_cents']>0 else 'zero')
+                proof_key=(row['description'],context['location'],row['account'],
+                           m.get('institution',''),context['country'],direction,
+                           context['source_type'])
+                if proof_key not in place_cache:
+                    place_cache[proof_key] = merchant_matching.branch_place_proofs(
+                        self.db, description=row['description'],location=context['location'],
+                        account=row['account'],institution=m.get('institution',''),
+                        country=context['country'],direction=direction,
+                        source_type=context['source_type'],index_path=self.merchant_index_path)
+                row['_places_proofs']=place_cache[proof_key]
         # Exact file replay is blocked irrespective of mapping changes.
         digest = hashlib.sha256((account + '\0' + source_text).encode()).hexdigest()
         replay = bool(self.db.execute('SELECT 1 FROM imports WHERE digest=?', (digest,)).fetchone())
@@ -129,11 +245,16 @@ class Ledger:
             self.previews.pop(next(iter(self.previews)))
         token = secrets.token_urlsafe(24)
         self.previews[token] = dict(rows=rows, source=source, account=account, mapping=m,
-                                    digest=digest, revision=revision, created=time.monotonic())
-        return dict(token=token, rows=[row.copy() for row in rows], already_imported=replay)
+                                    account_id=destination['id'], digest=digest,
+                                    revision=revision, created=time.monotonic())
+        visible_keys=('source_row','account','date','description','amount_cents','possible_duplicate')
+        return dict(token=token, rows=[{k:row[k] for k in visible_keys} for row in rows],
+                    already_imported=replay)
 
     def account_revision(self, account):
-        return self.db.execute('SELECT max(id) FROM imports WHERE account=?', (account,)).fetchone()[0]
+        destination = accounts.by_name(self.db, account)
+        return self.db.execute('SELECT max(id) FROM imports WHERE account_id=?',
+                               (destination['id'] if destination else None,)).fetchone()[0]
 
     def commit(self, token, selected):
         if not isinstance(token, str):
@@ -152,15 +273,93 @@ class Ledger:
                 raise ValueError('This file was already imported for this account.')
             if p['revision'] != self.account_revision(p['account']):
                 raise ValueError('This account changed since preview. Preview the file again to review duplicates.')
-            batch = self.db.execute('INSERT INTO imports(digest,account,source,mapping) VALUES(?,?,?,?)',
-                (p['digest'], p['account'], p['source'], json.dumps(p['mapping']))).lastrowid
+            destination = (accounts.get(self.db, p['account_id']) if p['account_id'] is not None
+                           else accounts.resolve_or_create(self.db, p['account']))
+            if destination['name'] != p['account']:
+                raise ValueError('Account ID and name do not match.')
+            batch = self.db.execute('INSERT INTO imports(digest,account,source,mapping,account_id) VALUES(?,?,?,?,?)',
+                (p['digest'], p['account'], p['source'], json.dumps(p['mapping']),
+                 destination['id'])).lastrowid
             self.db.execute('INSERT INTO import_coverage VALUES(?,?)', (batch, json.dumps(dict(omitted))))
             for i in selected:
                 row = p['rows'][i]
-                self.db.execute('INSERT INTO transactions(import_id,source_row,account,date,description,amount_cents) VALUES(?,?,?,?,?,?)',
-                    (batch, row['source_row'], row['account'], row['date'], row['description'], row['amount_cents']))
+                amount = row['amount_cents']
+                kind = 'expense' if amount < 0 else 'income' if amount > 0 else 'unreviewed'
+                self.db.execute('INSERT INTO transactions(import_id,source_row,account,date,description,amount_cents,kind,account_id) VALUES(?,?,?,?,?,?,?,?)',
+                    (batch, row['source_row'], row['account'], row['date'], row['description'], amount,
+                     kind, destination['id']))
+                outcome = merchant_rules.resolve(self.db, row['description'], account=row['account'],
+                                                 institution=p['mapping'].get('institution', ''))
+                context=row.get('_merchant_context',{})
+                category_rule=None
+                if not (outcome and outcome.get('status')=='review') and kind=='expense':
+                    direction='outflow' if amount<0 else 'inflow' if amount>0 else 'zero'
+                    places_proofs=dict(row.get('_places_proofs',{}))
+                    if self.merchant_index_path:
+                        from money.merchant_index import branch_proof_is_current
+                        places_proofs={key:proof for key,proof in places_proofs.items()
+                                       if branch_proof_is_current(self.merchant_index_path,proof)}
+                    candidate=merchant_matching.confirmed_category_for(
+                        self.db,description=row['description'],location=context.get('location',''),
+                        account=row['account'],institution=p['mapping'].get('institution',''),
+                        country=context.get('country',''),direction=direction,
+                        source_type=context.get('source_type',''),
+                        places_proofs=places_proofs,
+                        places_required=bool(self.merchant_index_path))
+                    if candidate and not (outcome and outcome.get('category')
+                                         and outcome['category']!=candidate['category']):
+                        category_rule=candidate
+                        self.db.execute('UPDATE transactions SET category=? WHERE id=(SELECT max(id) FROM transactions)',
+                                        (candidate['category'],))
+                if outcome:
+                    identity = outcome.get('merchant') or {}
+                    status = 'accepted' if outcome['status'] == 'confirmed' else 'review'
+                    self.db.execute('''INSERT INTO classification_decisions
+                      (transaction_id,status,merchant_source,merchant_id,merchant_name,category,
+                       normalization_version,rules_version,category_set_version,category_provenance,
+                       merchant_provenance)
+                      VALUES((SELECT max(id) FROM transactions),?,?,?,?,?,?,?,?,?,?)''',
+                      (status, identity.get('source', ''), identity.get('id', ''),
+                       self._merchant_name(identity), outcome.get('category') or 'Uncategorized',
+                       merchant_rules.NORMALIZATION_VERSION, 'user-rules-v1', 'user-defined',
+                       json.dumps(outcome), json.dumps({'source': 'user_rule'})))
+                    # Preserve the signed/imported type; only confirmed expense category evidence applies.
+                    if outcome['status'] == 'confirmed' and outcome.get('category') and kind == 'expense':
+                        self.db.execute('UPDATE transactions SET category=? WHERE id=(SELECT max(id) FROM transactions)',
+                                        (outcome['category'],))
+                if category_rule:
+                    from money.categorization import CATEGORY_SET_VERSION
+                    from money.normalization import NORMALIZATION_VERSION
+                    provenance=json.dumps({'source':'confirmed_category_rule','rule_id':category_rule['id'],
+                                            'revision':category_rule['revision'],
+                                            'matching_version':category_rule['matching_version'],
+                                            'match_scope':category_rule['match_scope'],
+                                            'match_method':category_rule.get('_match_method','exact_core'),
+                                            'places_evidence':category_rule.get('_places_evidence',
+                                                {'status':'not_consulted','method':'exact_core'})})
+                    existing_decision=self.db.execute(
+                        'SELECT 1 FROM classification_decisions WHERE transaction_id=(SELECT max(id) FROM transactions)'
+                    ).fetchone()
+                    if existing_decision:
+                        self.db.execute('''UPDATE classification_decisions SET status='accepted',category=?,
+                          category_provenance=?,manual_override=0,category_confidence=NULL,
+                          updated_at=CURRENT_TIMESTAMP WHERE transaction_id=(SELECT max(id) FROM transactions)''',
+                          (category_rule['category'],provenance))
+                    else:
+                        self.db.execute('''INSERT INTO classification_decisions
+                      (transaction_id,status,category,normalization_version,rules_version,
+                       category_set_version,category_provenance,manual_override)
+                      VALUES((SELECT max(id) FROM transactions),'accepted',?,?,'confirmed-category-v1',?,?,0)''',
+                          (category_rule['category'],NORMALIZATION_VERSION,CATEGORY_SET_VERSION,provenance))
         del self.previews[token]
         return {'imported': len(selected)}
+
+    def _merchant_name(self, identity):
+        if identity.get('source') == 'user' and identity.get('id', '').isdecimal():
+            row = self.db.execute('SELECT canonical_name FROM user_merchants WHERE id=?',
+                                  (int(identity['id']),)).fetchone()
+            return row['canonical_name'] if row else ''
+        return ''
 
     @staticmethod
     def _review_fields(fields):
@@ -182,18 +381,33 @@ class Ledger:
         if type(transaction_id) is not int or not 1 <= transaction_id <= 2**63 - 1:
             raise ValueError('Transaction ID must be a positive integer in the supported range.')
         review = self._review_fields(changes)
-        sql = 'UPDATE transactions SET kind=?,category=?,irregular=?,group_name=? WHERE id=?'
+        sql = '''UPDATE transactions SET kind=?,category=?,irregular=?,group_name=?,
+                 review_version=review_version+1 WHERE id=?'''
         parameters = (review['kind'], review['category'], review['irregular'], review['group_name'], transaction_id)
         if expected is not None:
             baseline = self._review_fields(expected)
             sql += ' AND kind=? AND category=? AND irregular=? AND group_name=?'
             parameters += (baseline['kind'], baseline['category'], baseline['irregular'], baseline['group_name'])
         with self.db:
+            # Keep the review's separate classification provenance in step with
+            # a deliberate edit; derived jobs never overwrite this decision.
             cursor = self.db.execute(sql, parameters)
             if cursor.rowcount != 1:
                 if self.db.execute('SELECT 1 FROM transactions WHERE id=?', (transaction_id,)).fetchone():
                     raise ReviewConflict('This transaction changed in another tab. Load the saved values and reapply your edit.')
                 raise ValueError('Transaction not found.')
+            self.db.execute('''UPDATE classification_decisions SET manual_override=1,
+                updated_at=CURRENT_TIMESTAMP WHERE transaction_id=?''', (transaction_id,))
+            if not self.db.execute('SELECT 1 FROM classification_decisions WHERE transaction_id=?',
+                                   (transaction_id,)).fetchone():
+                from money.categorization import CATEGORY_SET_VERSION
+                from money.normalization import NORMALIZATION_VERSION
+                self.db.execute('''INSERT INTO classification_decisions
+                    (transaction_id,status,category,normalization_version,rules_version,
+                     category_set_version,category_provenance,manual_override)
+                    VALUES(?,'review',?,?,'user-rules-v1',?,'{}',1)''',
+                    (transaction_id, review['category'], NORMALIZATION_VERSION,
+                     CATEGORY_SET_VERSION))
         return {'updated': transaction_id, 'review': review}
 
     def summary(self, month='', include_irregular=False):
@@ -228,8 +442,12 @@ class Ledger:
         for r in rows:
             if r['kind'] == 'expense' and (include_irregular or not r['irregular']):
                 categories[r['category']] = categories.get(r['category'], 0) - r['amount_cents']
-        pending = [r for r in rows if r['kind'] == 'unreviewed']
+        pending = [r for r in rows if r['kind'] == 'unreviewed' or
+                   (r['kind'] == 'expense' and r['category'] == 'Uncategorized')]
+        category_review = [r for r in rows if r['kind'] == 'expense' and
+                           r['category'] == 'Uncategorized']
         summary = {'categories': categories, 'total_cents': sum(categories.values()),
                    'unreviewed_count': len(pending), 'omitted_count': omitted,
+                   'category_review_count': len(category_review),
                    'unknown_import_count': unknown, 'mode': 'actual'}
         return {'summary': summary, 'transactions': pending if only_pending else rows}

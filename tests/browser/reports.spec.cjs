@@ -30,6 +30,7 @@ const mixedHistory = [
       {description: 'Market east', kind: 'expense', category: 'Groceries'},
       {description: 'Market west', kind: 'expense', category: 'Groceries'},
       {description: 'Trip restaurant', kind: 'expense', category: 'Dining', irregular: true, group_name: 'Japan trip'},
+      {description: 'Bookshop', kind: 'unreviewed'},
     ],
   },
   {

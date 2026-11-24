@@ -1,6 +1,7 @@
 import http.client
 import json
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,93 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/money/ledger.py')[0], 404)
         self.assertEqual(self.request('GET', '/../../etc/passwd')[0], 404)
 
+    def test_transaction_source_returns_only_requested_original_row(self):
+        headers = {'Content-Type': 'application/json', 'Origin': self.origin}
+        source = ('\ufeffWhen\tMerchant\tValue\tNotes\n'
+                  ' 02/03/2026 \t"  Fictional\nshop  "\t +12.50 \t" extra\tcell "\n'
+                  '03/03/2026\tUNSELECTED SECRET\t99\tOTHER ROW\n')
+        mapping = {'date': 'When', 'description': 'Merchant', 'amount': 'Value',
+                   'date_format': '%d/%m/%Y', 'expense_positive': True,
+                   'institution': 'Fictional institution'}
+        status, body = self.request('POST', '/api/preview', {
+            'source': source, 'account': 'Source HTTP', 'mapping': mapping}, headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('POST', '/api/commit', {
+            'token': json.loads(body)['token'], 'selected': [0]}, headers)[0], 200)
+        row = next(row for row in json.loads(self.request('GET', '/api/transactions')[1])
+                   if row['account'] == 'Source HTTP')
+        path = '/api/transactions/source?id=' + str(row['id'])
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        try:
+            connection.request('GET', path)
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader('Content-Type'), 'application/json')
+            self.assertEqual(response.getheader('Cache-Control'), 'no-store')
+            self.assertEqual(response.getheader('X-Content-Type-Options'), 'nosniff')
+            body = response.read()
+        finally:
+            connection.close()
+        self.assertEqual(json.loads(body), {
+            'transaction_id': row['id'], 'import_id': row['import_id'], 'account': 'Source HTTP',
+            'source_row': 2, 'headers': ['When', 'Merchant', 'Value', 'Notes'],
+            'values': [' 02/03/2026 ', '  Fictional\nshop  ', ' +12.50 ', ' extra\tcell '],
+            'mapping': mapping,
+        })
+        self.assertNotIn(b'UNSELECTED SECRET', body)
+        self.assertNotIn(b'OTHER ROW', body)
+        self.assertEqual(self.request('GET', path, headers={'Host': 'attacker.example'})[0], 403)
+        self.assertEqual(self.request('GET', path, headers={'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        self.assertEqual(self.request('POST', path, {}, headers)[0], 404)
+        self.assertEqual(next(saved for saved in json.loads(self.request('GET', '/api/transactions')[1])
+                              if saved['id'] == row['id']), row)
+
+    def test_transaction_source_strict_query_errors(self):
+        for query in ('', 'id', 'id=', 'id=0', 'id=-1', 'id=true', 'id=1.0', 'id=1e0',
+                      'id=%2B1', 'id=%201', 'id=%EF%BC%91', 'id=9007199254740992',
+                      'id=1&id=2', 'id=1&unknown=2', 'unknown=1', 'id=%FF'):
+            with self.subTest(query=query):
+                status, body = self.request('GET', '/api/transactions/source?' + query)
+                self.assertEqual(status, 400)
+                self.assertEqual(json.loads(body), {'error': 'Provide one positive safe transaction ID.'})
+        status, body = self.request('GET', '/api/transactions/source?id=9007199254740991')
+        self.assertEqual((status, json.loads(body)), (404, {'error': 'Transaction not found.'}))
+
+    def test_legacy_transaction_source_unavailable_is_safe(self):
+        headers = {'Content-Type': 'application/json', 'Origin': self.origin}
+        status, body = self.request('POST', '/api/preview', {
+            'source': 'Date,Description,Amount\n2026-01-01,Legacy,-1\n',
+            'account': 'Legacy source HTTP', 'mapping': {}}, headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('POST', '/api/commit', {
+            'token': json.loads(body)['token'], 'selected': [0]}, headers)[0], 200)
+        row = next(row for row in json.loads(self.request('GET', '/api/transactions')[1])
+                   if row['account'] == 'Legacy source HTTP')
+        with sqlite3.connect(Path(self.temp.name) / 'test.db') as db:
+            db.execute('UPDATE imports SET source=? WHERE id=?',
+                       ('PRIVATE HEADER\nPRIVATE SOURCE', row['import_id']))
+        status, body = self.request('GET', '/api/transactions/source?id=' + str(row['id']))
+        self.assertEqual((status, json.loads(body)),
+                         (503, {'error': 'Original source evidence is unavailable.'}))
+        self.assertNotIn(b'PRIVATE', body)
+
+    def test_categorization_api_is_present_without_merchant_index(self):
+        status, payload = self.request('GET', '/api/categorization/info')
+        self.assertEqual(status, 200)
+        info = json.loads(payload)
+        self.assertEqual(set(info['categories']), {
+            'Dining', 'Home', 'Health', 'Entertainment', 'Groceries', 'Transportation',
+            'Shopping', 'Utilities', 'Other',
+        })
+        status, payload = self.request('POST', '/api/categorization/start',
+            {'source': 'ledger', 'limit': 1},
+            {'Content-Type': 'application/json', 'Origin': self.origin})
+        self.assertEqual(status, 202)
+        job_id = json.loads(payload)['id']
+        status, payload = self.request('GET', '/api/categorization/job?id=' + job_id)
+        self.assertEqual(status, 200)
+        self.assertIn(json.loads(payload)['status'], ('running', 'complete', 'failed'))
+
     def test_stalled_body_does_not_block_following_requests(self):
         with socket.create_connection(('127.0.0.1', self.port), timeout=4) as stalled:
             stalled.sendall((
@@ -86,7 +174,7 @@ class HTTPTests(unittest.TestCase):
     def test_report_month_and_pending_filter_keep_summary_consistent(self):
         headers = {'Content-Type': 'application/json', 'Origin': self.origin}
         status, body = self.request('POST', '/api/preview', {
-            'source': 'Date,Description,Amount\n2026-12-01,Food,-15\n2026-12-02,Other,-5\n',
+            'source': 'Date,Description,Amount\n2026-12-01,Food,-15\n2026-12-02,Other,0\n',
             'account': 'Report test', 'mapping': {}}, headers)
         self.assertEqual(status, 200)
         token = json.loads(body)['token']
@@ -148,6 +236,19 @@ class HTTPTests(unittest.TestCase):
 
 
 class StartupTests(unittest.TestCase):
+    def test_invalid_category_timeout_has_no_storage_side_effects(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / 'new-dir' / 'test.db'
+            for value in ('0', '-1', '61', 'nan', 'inf'):
+                with self.subTest(value=value):
+                    result = subprocess.run([
+                        sys.executable, '-m', 'money.server', '--category-timeout', value,
+                        '--db', str(database),
+                    ], capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn('--category-timeout must be greater than zero', result.stderr)
+                    self.assertFalse(database.parent.exists())
+
     def test_invalid_port_has_no_storage_side_effects(self):
         with tempfile.TemporaryDirectory() as folder:
             database = Path(folder) / 'new-dir' / 'test.db'

@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "@fission-ai/openspec": "1.17.0",
-    "@playwright/test": "1.65.0"
+    "@playwright/test": "1.65.0",
+    "ui-skills": "0.2.4"
   }
 }

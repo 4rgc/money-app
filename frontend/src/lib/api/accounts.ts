@@ -1,11 +1,12 @@
 import { array, ContractError, object, oneOf, positiveId, text } from "./contract.ts"
 
-export type Account = { id: number; name: string }
+export type Account = { id: number; name: string; account_type: "regular" | "paypal" }
 export function parseAccount(value: unknown): Account {
   const item = object(value)
   const name = text(item.name)
   if (!name.length) throw new ContractError()
-  return { id: positiveId(item.id), name }
+  return { id: positiveId(item.id), name,
+    account_type: item.account_type === undefined ? "regular" : oneOf(item.account_type, ["regular", "paypal"] as const) }
 }
 export function operationId(value: unknown): string {
   const id = text(value)

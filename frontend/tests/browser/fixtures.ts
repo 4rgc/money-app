@@ -1,13 +1,13 @@
-import { spawn, type ChildProcess } from "node:child_process"
+import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { resolve } from "node:path"
+import { delimiter, resolve } from "node:path"
 import { createConnection } from "node:net"
 import { createServer, type Server } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
-import { stripVTControlCharacters } from "node:util"
+import { promisify, stripVTControlCharacters } from "node:util"
 import { expect, test as base, type APIRequestContext, type Page } from "@playwright/test"
 
-type Shell = {
+export type Shell = {
   page: Page
   api: APIRequestContext
   productionUrl: string
@@ -18,6 +18,8 @@ type Shell = {
   seedTransaction(): Promise<unknown>
   seedReviewTransactions(descriptions: string[]): Promise<void>
   setModelOffline(offline: boolean): void
+  seedLegacyPayPal(missingCAD?: boolean): Promise<string>
+  seedExchangeRates(gap?: boolean): Promise<void>
 }
 
 async function waitFor(pattern: RegExp, output: () => string): Promise<string> {
@@ -39,8 +41,9 @@ async function stop(child: ChildProcess) {
   }
 }
 
-async function waitForPort(port: number, output: () => string) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+async function waitForPort(port: number, output: () => string, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
     const connected = await new Promise<boolean>((resolveConnection) => {
       const connection = createConnection({ host: "127.0.0.1", port })
       connection.once("connect", () => { connection.destroy(); resolveConnection(true) })
@@ -143,6 +146,21 @@ export const test = base.extend<{ shell: Shell; sampleDescriptions: string[] | n
       }
       await runFixture({
         page, api, productionUrl, developmentUrl: "http://127.0.0.1:43118",
+        async seedLegacyPayPal(missingCAD = false) {
+          const result = await promisify(execFile)("python3", [
+            resolve(root, "frontend/tests/support/seed_legacy_paypal.py"), resolve(directory, "fictional.sqlite"),
+            ...(missingCAD ? ["missing-cad"] : []),
+          ], { cwd: root, env: { ...process.env, PYTHONPATH: [root, resolve(root, "tests")].join(delimiter) } })
+          const identifier = result.stdout.trim()
+          if (!/^[a-f0-9]{64}$/.test(identifier)) throw new Error("Fictional legacy PayPal seed did not return a group ID.")
+          return identifier
+        },
+        async seedExchangeRates(gap = false) {
+          await promisify(execFile)("python3", [
+            resolve(root, "frontend/tests/support/seed_exchange_rates.py"), resolve(directory, "fictional.sqlite"),
+            ...(gap ? ["gap"] : []),
+          ], { cwd: root, env: { ...process.env, PYTHONPATH: [root, resolve(root, "tests")].join(delimiter) } })
+        },
         async restartBackend() {
           await stop(backend)
           backend = startBackend(backendPort)
@@ -161,10 +179,12 @@ export const test = base.extend<{ shell: Shell; sampleDescriptions: string[] | n
           let viteOutput = ""
           vite.stdout?.on("data", (chunk: Buffer) => { viteOutput += chunk.toString() })
           vite.stderr?.on("data", (chunk: Buffer) => { viteOutput += chunk.toString() })
-          await waitForPort(43118, () => viteOutput)
+          await waitForPort(43118, () => viteOutput, 15000)
         },
         async startStaticPreview() {
-          const preview = spawn("npm", ["run", "preview", "--", "--port", "0", "--strictPort"], {
+          const preview = spawn("npm", ["run", "preview", "--", "--port", "0", "--strictPort",
+            ...(process.env.MONEY_TEST_WEB_ROOT ? ["--outDir", process.env.MONEY_TEST_WEB_ROOT] : []),
+          ], {
             cwd: resolve(root, "frontend"),
             env: { ...process.env, MONEY_API_ORIGIN: productionUrl },
           })

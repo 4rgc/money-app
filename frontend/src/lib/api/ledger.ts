@@ -19,6 +19,7 @@ export const transactionKinds = [
   "expense",
   "income",
   "transfer",
+  "paypal_transfer",
   "investment",
   "contribution",
 ] as const
@@ -39,6 +40,11 @@ export type Transaction = ReviewFields & {
   date: string
   description: string
   amount_cents: number
+  transaction_type?: TransactionKind
+  transfer_status?: "unpaired" | "paired" | "legacy" | null
+  paypal_transfer_status?: "pending" | "matched" | null
+  paired_transaction_id?: number | null
+  review_version?: number
   possible_duplicate?: boolean
   classification_status?: string
   merchant_source?: string
@@ -54,6 +60,9 @@ export type Summary = {
   omitted_count: number
   category_review_count: number
   unknown_import_count: number
+  paypal_unresolved_count: number
+  paypal_overlap_count: number
+  incomplete: boolean
   mode: "actual"
 }
 
@@ -64,14 +73,14 @@ export type TransactionSource = {
   source_row: number
   headers: string[]
   values: string[]
-  mapping: Record<string, JsonValue> & {
+  mapping: Record<string, JsonValue> & ({
     date: string
     description: string
     amount: string
     date_format: string
     expense_positive: boolean
     institution?: string
-  }
+  } | { adapter: "paypal"; adapter_version: string; date_format: string; institution: string })
 }
 
 export function parseTransactionSource(value: unknown): TransactionSource {
@@ -80,6 +89,15 @@ export function parseTransactionSource(value: unknown): TransactionSource {
   const values = array(item.values, text)
   if (headers.length !== values.length) throw new ContractError()
   const mapping = jsonObject(item.mapping)
+  if ("adapter" in mapping) {
+    if (mapping.adapter !== "paypal") throw new ContractError()
+    return {
+      transaction_id: positiveId(item.transaction_id), import_id: positiveId(item.import_id),
+      account: text(item.account), source_row: positiveId(item.source_row), headers, values,
+      mapping: { ...mapping, adapter: "paypal", adapter_version: text(mapping.adapter_version),
+        date_format: text(mapping.date_format), institution: text(mapping.institution) },
+    }
+  }
   return {
     transaction_id: positiveId(item.transaction_id),
     import_id: positiveId(item.import_id),
@@ -131,15 +149,56 @@ function transactionReviewFields(value: unknown): ReviewFields {
 
 export function parseTransaction(value: unknown): Transaction {
   const item = object(value)
+  const storedKind = oneOf(item.kind, transactionKinds)
+  const newFields = ["transaction_type", "transfer_status", "paired_transaction_id", "review_version"]
+  const hasNewSchema = newFields.some(key => key in item)
+  if (hasNewSchema && newFields.some(key => !(key in item))) throw new ContractError()
+  const transactionType = optional(item, "transaction_type", (raw) =>
+    oneOf(raw, transactionKinds)
+  )
+  const transferStatus = optional(item, "transfer_status", (raw) =>
+    raw === null ? null : oneOf(raw, ["unpaired", "paired", "legacy"] as const)
+  )
+  const pairedId = optional(item, "paired_transaction_id", (raw) =>
+    raw === null ? null : positiveId(raw)
+  )
+  const reviewVersion = optional(item, "review_version", integer)
+  const paypalTransferStatus = optional(item, "paypal_transfer_status", raw =>
+    raw === null ? null : oneOf(raw, ["pending", "matched"] as const)
+  )
+  const transactionId = positiveId(item.id)
+  if (hasNewSchema) {
+    if (reviewVersion! < 0) throw new ContractError()
+    if (transferStatus === "paired") {
+      if (transactionType !== "transfer" || pairedId === null || pairedId === transactionId) throw new ContractError()
+    } else if (transferStatus === "unpaired") {
+      if (storedKind !== "expense" || transactionType !== "transfer" || pairedId !== null) throw new ContractError()
+    } else if (transferStatus === "legacy") {
+      if (storedKind !== "transfer" || transactionType !== "transfer" || pairedId !== null) throw new ContractError()
+    } else if (transactionType === "paypal_transfer") {
+      if (storedKind !== "expense" || transferStatus !== null || pairedId !== null) throw new ContractError()
+    } else if (transactionType !== storedKind || pairedId !== null) {
+      throw new ContractError()
+    }
+  }
+  if (storedKind === "paypal_transfer") throw new ContractError()
+  if (transactionType === "paypal_transfer" &&
+      (paypalTransferStatus === undefined || paypalTransferStatus === null)) throw new ContractError()
+  if (transactionType !== "paypal_transfer" && paypalTransferStatus != null) throw new ContractError()
   return {
-    id: positiveId(item.id),
+    id: transactionId,
     import_id: positiveId(item.import_id),
     source_row: integer(item.source_row),
     account: text(item.account),
     date: text(item.date),
     description: text(item.description),
     amount_cents: integer(item.amount_cents),
-    ...transactionReviewFields(item),
+    ...transactionReviewFields({ ...item, kind: storedKind }),
+    transaction_type: transactionType ?? storedKind,
+    transfer_status: transferStatus ?? null,
+    paypal_transfer_status: paypalTransferStatus ?? null,
+    paired_transaction_id: pairedId ?? null,
+    review_version: reviewVersion ?? 0,
     ...(item.possible_duplicate === undefined
       ? {}
       : { possible_duplicate: bool(item.possible_duplicate) }),
@@ -171,6 +230,9 @@ export function parseTransactions(value: unknown): Transaction[] {
 export function parseSummary(value: unknown): Summary {
   const item = object(value)
   if (item.mode !== "actual") throw new Error()
+  const paypalUnresolved = integer(item.paypal_unresolved_count)
+  const paypalOverlap = integer(item.paypal_overlap_count)
+  if (paypalUnresolved < 0 || paypalOverlap < 0) throw new ContractError()
   return {
     categories: record(item.categories, integer),
     total_cents: integer(item.total_cents),
@@ -178,6 +240,9 @@ export function parseSummary(value: unknown): Summary {
     omitted_count: integer(item.omitted_count),
     category_review_count: integer(item.category_review_count),
     unknown_import_count: integer(item.unknown_import_count),
+    paypal_unresolved_count: paypalUnresolved,
+    paypal_overlap_count: paypalOverlap,
+    incomplete: bool(item.incomplete),
     mode: "actual",
   }
 }
@@ -220,15 +285,43 @@ export function parseMerchants(
 export function parseUpdateResult(value: unknown): {
   updated: number
   review: ReviewFields
+  transaction_type?: TransactionKind
+  transfer_status?: Transaction["transfer_status"]
+  paired_transaction_id?: number | null
+  review_version?: number
 } {
   const item = object(value)
-  return {
+  const parsed: ReturnType<typeof parseUpdateResult> = {
     updated: positiveId(item.updated),
     review: reviewFields(item.review),
   }
+  const transferFields = ["transaction_type", "transfer_status", "paired_transaction_id", "review_version"]
+  const hasExtendedFields = transferFields.some(key => key in item)
+  if (hasExtendedFields && transferFields.some(key => !(key in item))) throw new ContractError()
+  if (item.transaction_type !== undefined)
+    parsed.transaction_type = oneOf(item.transaction_type, transactionKinds)
+  if (item.transfer_status !== undefined)
+    parsed.transfer_status = item.transfer_status === null ? null :
+      oneOf(item.transfer_status, ["unpaired", "paired", "legacy"] as const)
+  if (item.paired_transaction_id !== undefined)
+    parsed.paired_transaction_id = item.paired_transaction_id === null ? null : positiveId(item.paired_transaction_id)
+  if (item.review_version !== undefined) parsed.review_version = integer(item.review_version)
+  if (hasExtendedFields) {
+    if (parsed.review_version! < 0 || parsed.transfer_status === "unpaired" &&
+        (parsed.review.kind !== "expense" || parsed.transaction_type !== "transfer" || parsed.paired_transaction_id !== null) ||
+        parsed.transfer_status === "paired" &&
+        (parsed.transaction_type !== "transfer" || parsed.paired_transaction_id === null || parsed.paired_transaction_id === parsed.updated) ||
+        parsed.transfer_status === "legacy" &&
+        (parsed.review.kind !== "transfer" || parsed.transaction_type !== "transfer" || parsed.paired_transaction_id !== null) ||
+        parsed.transfer_status === null && parsed.transaction_type !== "paypal_transfer" &&
+        (parsed.transaction_type !== parsed.review.kind || parsed.paired_transaction_id !== null)) throw new ContractError()
+    if (parsed.transaction_type === "paypal_transfer" &&
+        (parsed.review.kind !== "expense" || parsed.transfer_status !== null || parsed.paired_transaction_id !== null)) throw new ContractError()
+  }
+  return parsed
 }
 
-export function parseImportPreview(value: unknown): {
+export type GenericImportPreview = {
   token: string
   rows: {
     source_row: number
@@ -239,10 +332,44 @@ export function parseImportPreview(value: unknown): {
     possible_duplicate: boolean
   }[]
   already_imported: boolean
-} {
+  adapter: "generic"
+}
+export type PayPalImportPreview = {
+  token: string
+  already_imported: boolean
+  adapter: "paypal"
+  adapter_version: string
+  groups: PayPalPreviewGroup[]
+  counts: PayPalPreviewCounts
+}
+export function parseImportPreview(value: unknown): GenericImportPreview | PayPalImportPreview {
   const item = object(value)
-  return {
+  const common = {
     token: text(item.token),
+    already_imported: bool(item.already_imported),
+  }
+  if (item.adapter === "paypal") {
+    const groups = array(item.groups, parsePayPalPreviewGroup)
+    const counts = parsePayPalPreviewCounts(item.counts)
+    const groupIds = new Set(groups.map(group => group.id))
+    const sourceRows = groups.flatMap(group => group.source_rows)
+    const unresolvedGroups = groups.filter(group => group.status === "unresolved").length
+    const eventCounts = [
+      counts.purchases, counts.refunds, counts.funding, counts.bookkeeping,
+    ]
+    if (groups.length !== counts.groups ||
+        groupIds.size !== groups.length || new Set(sourceRows).size !== sourceRows.length ||
+        sourceRows.length !== counts.source_rows ||
+        counts.source_rows > 10_000 || counts.groups > counts.source_rows ||
+        eventCounts.some(count => count > counts.source_rows) ||
+        counts.unresolved > counts.groups || counts.unresolved !== unresolvedGroups)
+      throw new ContractError()
+    return { ...common, adapter: "paypal", adapter_version: text(item.adapter_version), groups, counts }
+  }
+  if (item.adapter !== undefined && item.adapter !== "generic") throw new ContractError()
+  return {
+    ...common,
+    adapter: "generic",
     rows: array(item.rows, (raw) => {
       const row = object(raw)
       return {
@@ -254,8 +381,53 @@ export function parseImportPreview(value: unknown): {
         possible_duplicate: bool(row.possible_duplicate),
       }
     }),
-    already_imported: bool(item.already_imported),
   }
+}
+
+export type PayPalGroupKind = "purchase" | "refund" | "funding" | "bookkeeping" | "unresolved"
+export type PayPalPreviewGroup = {
+  id: string; date: string; time: string; timezone: string
+  status: "resolved" | "unresolved"; kind: PayPalGroupKind
+  amount_cents: number | null; description: string; source_rows: number[]
+  reason: string | null; rows: { source_row: number; headers: string[]; values: string[] }[]
+}
+export type PayPalPreviewCounts = {
+  source_rows: number; groups: number; purchases: number; refunds: number
+  funding: number; bookkeeping: number; unresolved: number
+}
+function parsePayPalPreviewGroup(value: unknown): PayPalPreviewGroup {
+  const item = object(value)
+  const amount = item.amount_cents === null ? null : integer(item.amount_cents)
+  const reason = item.reason === null ? null : text(item.reason)
+  const sourceRows = array(item.source_rows, positiveId)
+  const rows = array(item.rows, raw => {
+    const row = object(raw)
+    const headers = array(row.headers, text)
+    const values = array(row.values, text)
+    if (headers.length !== values.length) throw new ContractError()
+    return { source_row: positiveId(row.source_row), headers, values }
+  })
+  if (!text(item.id) || sourceRows.length < 1 || rows.length < 1 ||
+      new Set(sourceRows).size !== sourceRows.length || sourceRows.length !== rows.length ||
+      rows.some(row => !sourceRows.includes(row.source_row))) throw new ContractError()
+  return {
+    id: text(item.id), date: text(item.date), time: text(item.time), timezone: text(item.timezone),
+    status: oneOf(item.status, ["resolved", "unresolved"] as const),
+    kind: oneOf(item.kind, ["purchase", "refund", "funding", "bookkeeping", "unresolved"] as const),
+    amount_cents: amount, description: text(item.description), source_rows: sourceRows,
+    reason, rows,
+  }
+}
+function parsePayPalPreviewCounts(value: unknown): PayPalPreviewCounts {
+  const item = object(value)
+  const counts = {
+    source_rows: integer(item.source_rows), groups: integer(item.groups),
+    purchases: integer(item.purchases), refunds: integer(item.refunds),
+    funding: integer(item.funding), bookkeeping: integer(item.bookkeeping),
+    unresolved: integer(item.unresolved),
+  }
+  if (Object.values(counts).some(count => count < 0)) throw new ContractError()
+  return counts
 }
 
 export function parseImportCommit(value: unknown): { imported: number } {

@@ -10,6 +10,7 @@ import { createApiClient } from "../src/lib/api/client.ts"
 import { ContractError } from "../src/lib/api/contract.ts"
 import {
   parseReport,
+  parseSummary,
   parseTransaction,
   parseUpdateResult,
   validateReviewFields,
@@ -55,6 +56,20 @@ test("categorization writes validate revisions, categories, and sample-only limi
       ],
     })
   )
+})
+
+test("overview summary requires PayPal completeness fields and preserves the backend incomplete flag", () => {
+  const base = {
+    categories: {}, total_cents: 0, unreviewed_count: 0, omitted_count: 0,
+    category_review_count: 0, unknown_import_count: 0,
+    paypal_unresolved_count: 2, paypal_overlap_count: 1, incomplete: true, mode: "actual",
+  }
+  assert.equal(parseSummary(base).incomplete, true)
+  assert.throws(() => parseSummary({
+    categories: {}, total_cents: 0, unreviewed_count: 0, omitted_count: 0,
+    category_review_count: 0, unknown_import_count: 0, mode: "actual",
+  }), ContractError)
+  assert.throws(() => parseSummary({ ...base, paypal_overlap_count: -1 }), ContractError)
 })
 
 test("sample categorization calls require the current fingerprint without sending it", async () => {
@@ -218,6 +233,9 @@ test("report money values remain safe integer cents", () => {
           omitted_count: 0,
           category_review_count: 0,
           unknown_import_count: 0,
+          paypal_unresolved_count: 0,
+          paypal_overlap_count: 0,
+          incomplete: false,
           mode: "actual",
         },
         transactions: [],

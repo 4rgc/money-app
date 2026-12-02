@@ -24,14 +24,14 @@ def validate_operation_id(operation_id):
 def get(db, account_id):
     if type(account_id) is not int or not 1 <= account_id <= 2**53 - 1:
         raise ValueError('Account ID must be a positive safe integer.')
-    row = db.execute('SELECT id,name FROM accounts WHERE id=?', (account_id,)).fetchone()
+    row = db.execute('SELECT id,name,account_type FROM accounts WHERE id=?', (account_id,)).fetchone()
     if row is None:
         raise ValueError('Account not found.')
     return dict(row)
 
 
 def by_name(db, name):
-    row = db.execute('SELECT id,name FROM accounts WHERE name=? COLLATE BINARY', (name,)).fetchone()
+    row = db.execute('SELECT id,name,account_type FROM accounts WHERE name=? COLLATE BINARY', (name,)).fetchone()
     return dict(row) if row else None
 
 
@@ -59,7 +59,7 @@ def resolve_or_create(db, name):
 
 def list_accounts(db):
     return {'accounts': [dict(row) for row in db.execute(
-        'SELECT id,name FROM accounts ORDER BY name COLLATE BINARY,id')]}
+        'SELECT id,name,account_type FROM accounts ORDER BY name COLLATE BINARY,id')]}
 
 
 def creation(db, operation_id):
@@ -69,25 +69,32 @@ def creation(db, operation_id):
     return {'operation_id': operation_id, 'account': get(db, row[0]) if row else None}
 
 
-def create(db, name, operation_id):
+def create(db, name, operation_id, account_type='regular'):
     name = validate_name(name)
     validate_operation_id(operation_id)
+    if account_type not in ('regular', 'paypal'):
+        raise ValueError('Account type must be regular or paypal.')
     with db:
         db.execute('BEGIN IMMEDIATE')
-        receipt = db.execute('''SELECT name,account_id,status FROM account_creation_receipts
+        receipt = db.execute('''SELECT name,account_id,status,account_type FROM account_creation_receipts
             WHERE operation_id=?''', (operation_id,)).fetchone()
         if receipt:
-            if receipt['name'] != name:
-                raise AccountConflict('Account operation ID was already used for a different name.')
+            if receipt['name'] != name or receipt['account_type'] != account_type:
+                raise AccountConflict('Account operation ID was already used for a different request.')
             account = get(db, receipt['account_id'])
             status = receipt['status']
         else:
             account = by_name(db, name)
+            if account and account['account_type'] != account_type:
+                raise AccountConflict('An account with this name already exists with a different type.')
             status = 'exists' if account else 'created'
-            account = account or resolve_or_create(db, name)
+            if not account:
+                db.execute('INSERT INTO accounts(name,account_type) VALUES(?,?)',
+                           (name, account_type))
+                account = by_name(db, name)
             db.execute('''INSERT INTO account_creation_receipts
-                (operation_id,name,account_id,status) VALUES(?,?,?,?)''',
-                (operation_id, name, account['id'], status))
+                (operation_id,name,account_id,status,account_type) VALUES(?,?,?,?,?)''',
+                (operation_id, name, account['id'], status, account_type))
             db.execute('''DELETE FROM account_creation_receipts WHERE sequence NOT IN (
                 SELECT sequence FROM account_creation_receipts ORDER BY sequence DESC LIMIT ?)''',
                 (MAX_CREATION_RECEIPTS,))

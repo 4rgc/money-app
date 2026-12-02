@@ -1,9 +1,10 @@
 import { createApiClient } from "../../lib/api/client.ts"
-import { initialSetup, readImportFile, verifyLedger, type FrozenOperation, type Mapping, type Preview, type Setup } from "./model.ts"
+import { initialSetup, paypalImportDigest, readImportFile, verifyLedger, type FrozenOperation, type ImportAdapter, type Mapping, type Preview, type Setup } from "./model.ts"
 import type { Account } from "../../lib/api/accounts.ts"
+import type { Transaction } from "../../lib/api/ledger.ts"
 
-type Client = Pick<ReturnType<typeof createApiClient>, "previewImport" | "commitImport" | "transactions" | "accounts" | "createAccount" | "accountCreation">
-type Creation = { name: string; operation_id: string; choice: number; phase: "pending" | "uncertain" | "checking" | "absent" }
+type Client = Pick<ReturnType<typeof createApiClient>, "previewImport" | "commitImport" | "transactions" | "accounts" | "createAccount" | "accountCreation" | "importStatus">
+type Creation = { name: string; account_type: "regular" | "paypal"; operation_id: string; choice: number; phase: "pending" | "uncertain" | "checking" | "absent" }
 export type ImportsState = {
   setup: Setup; step: number; preview: Preview | null; selected: number[]
   busy: "file" | "preview" | "commit" | "recovery" | null
@@ -47,9 +48,22 @@ export class ImportsSessionStore {
   setAccount(accountId: number | null) {
     if (this.locked) return
     const account = this.state.accounts.find(account => account.id === accountId)
-    if (accountId !== null && !account) return
+    if (accountId !== null && (!account || account.account_type !== (this.state.setup.adapter === "paypal" ? "paypal" : "regular"))) return
     ++this.choice
     this.invalidate({ ...this.state.setup, account: account?.name ?? "", accountId: account?.id ?? null })
+  }
+  setAdapter(adapter: ImportAdapter) {
+    if (this.locked || this.state.creation || adapter === this.state.setup.adapter) return
+    const account = this.state.accounts.find(item => item.id === this.state.setup.accountId)
+    const compatible = account?.account_type === (adapter === "paypal" ? "paypal" : "regular")
+    ++this.choice
+    this.invalidate({
+      ...this.state.setup, adapter,
+      account: compatible ? account!.name : "", accountId: compatible ? account!.id : null,
+      mapping: adapter === "paypal"
+        ? { ...this.state.setup.mapping, date: "Date", description: "Description", amount: "Gross", expense_positive: false, institution: "" }
+        : { ...this.state.setup.mapping, ...initialSetup.mapping },
+    })
   }
   async loadAccounts() {
     const generation = ++this.listGeneration
@@ -72,7 +86,7 @@ export class ImportsSessionStore {
   }
   selectExistingAccount() {
     const account = this.state.existingAccount
-    if (account && !this.locked) {
+    if (account && account.account_type === (this.state.setup.adapter === "paypal" ? "paypal" : "regular") && !this.locked) {
       this.setAccount(account.id)
       this.update({ existingAccount: null, newAccount: false, accountName: "", accountNotice: "Existing account selected." })
     }
@@ -95,21 +109,24 @@ export class ImportsSessionStore {
       this.update({ accountError: "Enter an account name of at most 100 characters." }); return
     }
     const operation_id = crypto.randomUUID().replaceAll("-", "")
-    const creation: Creation = { name, operation_id, choice: this.choice, phase: "pending" }
+    const creation: Creation = { name, account_type: this.state.setup.adapter === "paypal" ? "paypal" : "regular", operation_id, choice: this.choice, phase: "pending" }
     this.update({ creation, accountName: name, accountError: "", accountNotice: "", existingAccount: null })
     await this.submitAccount(creation)
   }
   private async submitAccount(creation: Creation) {
     try {
-      const result = await this.api.createAccount(creation.name, creation.operation_id)
+      const result = await this.api.createAccount(creation.name, creation.operation_id, creation.account_type)
       if (result.status === "ok") {
         if (result.value.account.name !== creation.name ||
+            (result.value.status === "created" && result.value.account.account_type !== creation.account_type) ||
             (result.value.status === "created" && result.value.operation_id !== creation.operation_id)) throw new Error()
         if (result.value.status === "created") this.acknowledgeAccount(result.value.account, creation)
         else {
           this.rememberAccount(result.value.account)
           this.update({ creation: null, existingAccount: result.value.account,
-            accountNotice: "An account with this exact name already exists. Select it explicitly to use it." })
+            accountNotice: result.value.account.account_type === creation.account_type
+              ? "An account with this exact name already exists. Select it explicitly to use it."
+              : `An account with this exact name exists as ${result.value.account.account_type}. It cannot be used for this import format.` })
         }
       } else if (result.status === "rejected" || result.status === "conflict") {
         this.update({ creation: null, accountError: "Account creation was rejected. Check the name and try again." })
@@ -126,7 +143,7 @@ export class ImportsSessionStore {
     try {
       const result = await this.api.accountCreation(creation.operation_id)
       if (result.status !== "ok" || result.value.operation_id !== creation.operation_id ||
-          (result.value.account && result.value.account.name !== creation.name)) throw new Error()
+          (result.value.account && (result.value.account.name !== creation.name || result.value.account.account_type !== creation.account_type))) throw new Error()
       if (result.value.account) this.acknowledgeAccount(result.value.account, creation)
       else this.update({ creation: { ...creation, phase: "absent" },
         accountNotice: "No saved receipt for this operation. You may explicitly retry the frozen account creation." })
@@ -163,7 +180,10 @@ export class ImportsSessionStore {
       }
     }
   }
-  back() { this.update({ step: Math.max(0, this.state.step - 1) }) }
+  back() {
+    if (this.locked && this.state.operation?.setup.adapter === "paypal" && this.state.busy === "recovery") return
+    this.update({ step: Math.max(0, this.state.step - 1) })
+  }
   async continue() {
     if (this.locked || this.readingFile) return
     if (this.state.step === 0) {
@@ -176,12 +196,18 @@ export class ImportsSessionStore {
       if (this.state.preview) this.update({ step: 2 })
       else await this.preview()
     } else if (this.state.step === 2 && this.state.preview && !this.state.preview.already_imported) {
+      if (this.state.preview.adapter === "paypal" &&
+          (this.state.selected.length !== this.state.preview.groups.length ||
+           this.state.selected.some((value, index) => value !== index))) {
+        this.update({ error: "PayPal imports include every preview group together. Preview again before continuing." })
+        return
+      }
       if (!this.state.selected.length) this.update({ error: "Select at least one row." })
       else this.update({ step: 3, error: "" })
     }
   }
   toggle(index: number) {
-    if (this.locked || !this.state.preview || this.state.preview.already_imported) return
+    if (this.locked || !this.state.preview || this.state.preview.already_imported || this.state.preview.adapter === "paypal") return
     this.update({ selected: this.state.selected.includes(index)
       ? this.state.selected.filter(value => value !== index) : [...this.state.selected, index] })
   }
@@ -191,11 +217,17 @@ export class ImportsSessionStore {
     const setup = structuredClone(this.state.setup)
     this.update({ busy: "preview", preview: null, selected: [], error: "", notice: "" })
     try {
-      const result = await this.api.previewImport(setup.source, setup.accountId!, setup.mapping)
+      const mapping = setup.adapter === "paypal"
+        ? { adapter: "paypal", date_format: setup.mapping.date_format }
+        : setup.mapping
+      const result = await this.api.previewImport(setup.source, setup.accountId!, mapping)
       if (generation !== this.generation) return
-      if (result.status === "ok") this.update({ preview: result.value, step: 2,
-        selected: result.value.already_imported ? [] : result.value.rows.flatMap((row, index) => row.possible_duplicate ? [] : [index]),
+      if (result.status === "ok" && ((setup.adapter === "paypal") === (result.value.adapter === "paypal"))) this.update({ preview: result.value, step: 2,
+        selected: result.value.already_imported ? [] : result.value.adapter === "paypal"
+          ? result.value.groups.map((_, index) => index)
+          : result.value.rows.flatMap((row, index) => row.possible_duplicate ? [] : [index]),
         busy: null })
+      else if (result.status === "ok") this.update({ error: "The local service returned a preview for a different import format. Preview again.", busy: null })
       else this.update({ error: "message" in result ? result.message : "Preview could not be loaded. Preview again.", busy: null })
     } catch {
       if (generation === this.generation) this.update({ error: "Check the mapping and preview again.", busy: null })
@@ -204,26 +236,37 @@ export class ImportsSessionStore {
   async commit() {
     const { preview, setup, selected, step } = this.state
     if (this.locked || step !== 3 || !preview || preview.already_imported || !selected.length) return
+    if (preview.adapter === "paypal" &&
+        (selected.length !== preview.groups.length || selected.some((value, index) => value !== index))) {
+      this.update({ error: "PayPal imports include every preview group together. Preview again before importing." })
+      return
+    }
     // Synchronous lock precedes every await; token and indices never follow later edits.
     this.locked = true
     const generation = this.generation
     const snapshot = structuredClone({ setup, preview, selected })
     this.update({ busy: "commit", error: "", notice: "" })
     try {
-      const before = await this.api.transactions()
+      const before = snapshot.setup.adapter === "paypal" ? { status: "ok" as const, value: [] as Transaction[] } : await this.api.transactions()
       if (before.status !== "ok" || generation !== this.generation) {
         this.locked = false
         this.update({ busy: null, preview: null, selected: [], step: 1, error: "Ledger baseline could not be checked, or setup changed. Preview again before importing." })
         return
       }
-      const operation: FrozenOperation = { ...snapshot, before: before.value }
+      const digest = snapshot.setup.adapter === "paypal" ? await paypalImportDigest(snapshot.setup.account, snapshot.setup.source) : ""
+      const operation: FrozenOperation = { ...snapshot, before: before.value, digest }
       this.update({ operation })
       const result = await this.api.commitImport(snapshot.preview.token, snapshot.selected)
-      if (result.status === "ok" && result.value.imported === snapshot.selected.length) {
+      if (result.status === "ok" &&
+          (snapshot.setup.adapter === "paypal" || result.value.imported === snapshot.selected.length)) {
         this.locked = false
+        if (snapshot.setup.adapter === "paypal" && typeof window !== "undefined")
+          window.dispatchEvent(new Event("paypal-import-finalized"))
         this.update({ operation: null, busy: null, preview: null, selected: [], step: 0,
           setup: { ...this.state.setup, source: "", filename: "" },
-          notice: `${result.value.imported} transactions imported from ${snapshot.setup.filename} into ${snapshot.setup.account}. Review their types and categories in Transactions. This file is finalized for this account.` })
+          notice: snapshot.setup.adapter === "paypal"
+            ? `PayPal import finalized for ${snapshot.setup.account}. Review merchant purchases and refunds through the existing Review workflow. This file is finalized for this account.`
+            : `${result.value.imported} transactions imported from ${snapshot.setup.filename} into ${snapshot.setup.account}. Review their types and categories in Transactions. This file is finalized for this account.` })
       } else if (result.status === "rejected" || result.status === "conflict") {
         this.locked = false
         this.update({ operation: null, busy: null, preview: null, selected: [], step: 1, error: result.message })
@@ -240,7 +283,41 @@ export class ImportsSessionStore {
     const operation = this.state.operation
     if (!operation || this.state.busy) return
     this.update({ busy: "recovery", error: "" })
+    const generation = this.generation
+    const isCurrent = () => this.state.operation === operation &&
+      this.generation === generation && this.state.busy === "recovery"
     try {
+      if (operation.setup.adapter === "paypal") {
+        const digest = operation.digest ?? await paypalImportDigest(operation.setup.account, operation.setup.source)
+        const status = await this.api.importStatus(operation.setup.accountId!, digest)
+        if (!isCurrent()) return
+        if (status.status !== "ok" || (status.value.adapter !== null && status.value.adapter !== "paypal")) {
+          this.update({ busy: null, error: "Verification failed. Outcome remains unresolved; imports stay locked. Check again." })
+          return
+        }
+        if (status.value.finalized && status.value.adapter === "paypal") {
+          if (!isCurrent()) return
+          this.locked = false
+          ++this.generation
+          this.update({ busy: null, operation: null, preview: null, selected: [], step: 0,
+            setup: { ...this.state.setup, source: "", filename: "" },
+            notice: `The frozen PayPal file is finalized for account ${operation.setup.account}. This confirms file status, not which tab or selection finalized it. Do not commit it again.` })
+          if (typeof window !== "undefined") window.dispatchEvent(new Event("paypal-import-finalized"))
+        } else {
+          const mapping = { adapter: "paypal", date_format: operation.setup.mapping.date_format }
+          const preview = await this.api.previewImport(operation.setup.source, operation.setup.accountId!, mapping)
+          if (!isCurrent()) return
+          if (preview.status !== "ok" || preview.value.adapter !== "paypal" || preview.value.already_imported) {
+            this.update({ busy: null, operation, error: "A new PayPal preview could not verify the file status. Imports stay locked; check again." })
+            return
+          }
+          this.locked = false
+          this.update({ busy: null, operation: null, setup: operation.setup, preview: preview.value,
+            selected: preview.value.groups.map((_, index) => index), step: 2,
+            notice: "The frozen PayPal file was not finalized at this check. A new preview is ready. Review the groups and explicitly commit again." })
+        }
+        return
+      }
       const [preview, ledger] = await Promise.all([
         this.api.previewImport(operation.setup.source, operation.setup.accountId!, operation.setup.mapping),
         this.api.transactions(),
@@ -261,7 +338,8 @@ export class ImportsSessionStore {
           selected: [], step: 2, notice: "The frozen file is not finalized at this check. This is a NEW preview of the submitted setup, not a retry. Review and explicitly select rows again." })
       }
     } catch {
-      this.update({ busy: null, error: "Verification failed. Outcome remains unresolved; imports stay locked. Check again." })
+      if (operation.setup.adapter !== "paypal" || isCurrent())
+        this.update({ busy: null, error: "Verification failed. Outcome remains unresolved; imports stay locked. Check again." })
     }
   }
 }

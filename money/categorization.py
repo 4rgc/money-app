@@ -22,7 +22,9 @@ PROMPT_VERSION = 'transaction-first-category-v2'
 TYPE_PROMPT_VERSION = 'transaction-type-proposal-v2'
 ADAPTER_VERSION = 'intern-category-adapter-v2'
 TYPE_SET_VERSION = 'transaction-kinds-v1'
-KINDS = ('expense', 'income', 'transfer', 'investment', 'contribution', 'unreviewed')
+BANK_PAYPAL_DETECTOR_VERSION = 'bank-paypal-literal-v1'
+KINDS = ('expense', 'income', 'transfer', 'paypal_transfer', 'investment', 'contribution',
+         'unreviewed')
 MAX_EVIDENCE = MAX_TEXT
 _CHOICE_CATEGORIES = CATEGORIES + ('insufficient',)
 _CHOICE_KINDS = ('expense', 'income', 'transfer', 'investment', 'contribution', 'insufficient')
@@ -91,6 +93,7 @@ def versions():
         'category_set_version': CATEGORY_SET_VERSION,
         'type_set_version': TYPE_SET_VERSION,
         'normalization_version': NORMALIZATION_VERSION,
+        'bank_paypal_detector_version': BANK_PAYPAL_DETECTOR_VERSION,
     }
 
 
@@ -112,9 +115,11 @@ def _rule_result(result, rule, *, confirmed_expense):
     return False
 
 
-def propose(evidence, *, adapter=None, rule=None):
+def propose(evidence, *, adapter=None, rule=None, allow_bank_paypal=False):
     """Return a JSON-safe categorization proposal for bounded scalar evidence."""
     item = _safe_evidence(evidence)
+    if type(allow_bank_paypal) is not bool:
+        raise ValueError('Bank PayPal eligibility must be boolean.')
     result = _base()
     # A confirmed non-spending type is authoritative and suppresses all category
     # evidence. A merchant-category rule must not turn it into spending.
@@ -136,6 +141,11 @@ def propose(evidence, *, adapter=None, rule=None):
             return result
         # A category rule is category evidence, not evidence about transaction type.
         # Continue type review without replacing the authoritative category.
+    if (allow_bank_paypal and not item['kind_confirmed'] and explicit_category is None
+            and 'paypal' in item['description'].casefold()):
+        result.update(proposed_kind='paypal_transfer', reason='literal_bank_paypal')
+        result['provenance']['bank_paypal_detector_version'] = BANK_PAYPAL_DETECTOR_VERSION
+        return result
     if not item['kind_confirmed']:
         result['proposed_kind'] = None
         if adapter is None:

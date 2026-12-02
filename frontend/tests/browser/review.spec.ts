@@ -28,7 +28,7 @@ test("persisted fictional ledger proposal is run explicitly and confirmed with c
   await expect(shell.page.getByRole("heading", { name: "Fictional coffee purchase" })).toBeVisible({ timeout: 15_000 })
   await expect(shell.page.getByText("Proposed · Dining")).toBeVisible()
   await expect(shell.page.getByText(/1 occurrence · Location not supplied/).first()).toBeVisible()
-  await expect(shell.page.getByRole("checkbox", { name: "Reuse confirmed categories for matching descriptions" })).toBeChecked()
+  await expect(shell.page.getByRole("checkbox", { name: /^Reuse confirmed type and category for matching descriptions/ })).toBeChecked()
 
   const proposal = await shell.api.get(`${shell.productionUrl}/api/categorization/groups?source=ledger&status=pending&offset=0&limit=20`)
   expect((await proposal.json()).total).toBe(1)

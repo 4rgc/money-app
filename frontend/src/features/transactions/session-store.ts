@@ -1,16 +1,21 @@
 import { createApiClient } from "@/lib/api/client"
 import type { ReviewFields, Transaction } from "@/lib/api/ledger"
 import { validateReviewFields } from "@/lib/api/ledger"
+import { ledgerWriteBusy } from "@/lib/state/ledger-write-lock"
 import {
-  emptyFilters, emptyKnowledge, reviewValues, sameReview, transactionKey,
+  emptyFilters, emptyKnowledge, reviewValues, transactionIntentValues, sameReview, transactionKey,
   type Filters, type KnowledgeForm,
 } from "./model"
 
 type Merchant = { source: "user"; id: string; name: string; country: string }
-type Draft = { values: ReviewFields; expected: ReviewFields; generation: number }
+type Draft = {
+  values: ReviewFields; expected: ReviewFields; expectedType: ReviewFields["kind"]
+  version: number; generation: number
+}
 type Write = {
   status: "pending" | "uncertain" | "conflict"
   values: ReviewFields; expected: ReviewFields; generation: number
+  expectedType: ReviewFields["kind"]; expectedVersion: number
 }
 type KnowledgeWrite = {
   id: number; status: "pending" | "uncertain"; stage: "merchant" | "rule"
@@ -60,7 +65,7 @@ export class TransactionsSessionStore {
   setFilters = (filters: Filters) => this.patch({ filters })
   setAdditional = (additional: boolean) => this.patch({ additional })
   select = (selected: number) => this.patch({ selected })
-  values(row: Transaction) { return this.state.drafts[transactionKey(row.id)]?.values ?? reviewValues(row) }
+  values(row: Transaction) { return this.state.drafts[transactionKey(row.id)]?.values ?? transactionIntentValues(row) }
   form(row: Transaction) {
     return this.state.forms[transactionKey(row.id)] ?? {
       ...emptyKnowledge,
@@ -69,8 +74,13 @@ export class TransactionsSessionStore {
   }
   edit = (row: Transaction, values: ReviewFields) => {
     const key = transactionKey(row.id), previous = this.state.drafts[key]
+    if ((values.kind === "transfer" || values.kind === "paypal_transfer") &&
+        (row.transaction_type ?? row.kind) !== values.kind &&
+        values.category === row.category && row.category === "Uncategorized") values = { ...values, category: "Other" }
     this.patch({ drafts: { ...this.state.drafts, [key]: {
       values, expected: previous?.expected ?? reviewValues(row),
+      expectedType: previous?.expectedType ?? row.transaction_type ?? row.kind,
+      version: previous?.version ?? row.review_version ?? 0,
       generation: (previous?.generation ?? 0) + 1,
     } } })
   }
@@ -93,18 +103,23 @@ export class TransactionsSessionStore {
     if (result.status === "ok") this.patch({ merchants: result.value, merchantError: "" })
     else this.patch({ merchantError: "Saved merchants could not be loaded. Retry before selecting an identity." })
   }
-  private acknowledge(id: number, write: Write, review: ReviewFields, message: string) {
+  private acknowledge(id: number, write: Write, review: ReviewFields, message: string, metadata: Partial<Transaction> = {}) {
     const key = transactionKey(id), drafts = { ...this.state.drafts }, writes = { ...this.state.writes }
     const current = drafts[key]
     const newerEdits = !!current && current.generation !== write.generation
     if (current?.generation === write.generation) delete drafts[key]
-    else if (current) drafts[key] = { ...current, expected: review }
+    else if (current) drafts[key] = {
+      ...current, expected: review,
+      expectedType: metadata.transaction_type ?? review.kind,
+      version: metadata.review_version ?? write.expectedVersion + 1,
+    }
     delete writes[key]
     this.readGeneration++
     this.patch({
       drafts, writes, loading: false,
-      rows: this.state.rows.map((row) => row.id === id ? { ...row, ...review } : row),
+      rows: this.state.rows.map((row) => row.id === id ? { ...row, ...review, ...metadata } : row),
     })
+    void this.refresh()
     this.message(id, newerEdits
       ? `${message} Newer unsaved edits retained. The editor shows your later choices, not the saved values; inspect and save them separately.`
       : message)
@@ -112,10 +127,13 @@ export class TransactionsSessionStore {
   save = async (row: Transaction) => {
     const key = transactionKey(row.id)
     if (this.state.writes[key] || this.state.reloading[key] || this.state.knowledgeWrite) return
+    if (ledgerWriteBusy()) { this.message(row.id, "Another ledger decision is pending or unresolved. Recover it before saving this transaction."); return }
     const draft = this.state.drafts[key]
     const write: Write = {
       status: "pending", values: { ...this.values(row) },
       expected: { ...(draft?.expected ?? reviewValues(row)) }, generation: draft?.generation ?? 0,
+      expectedType: draft?.expectedType ?? row.transaction_type ?? row.kind,
+      expectedVersion: draft?.version ?? row.review_version ?? 0,
     }
     try { validateReviewFields(write.values); validateReviewFields(write.expected) }
     catch { this.message(row.id, "Enter a category and a group of at most 100 characters."); return }
@@ -125,10 +143,21 @@ export class TransactionsSessionStore {
     this.patch({ loading: false, comparisons, writes: { ...this.state.writes, [key]: write } })
     this.message(row.id, "Saving transaction…")
     try {
-      const result = await this.api.updateTransaction(row.id, write.values, write.expected)
+      const result = await this.api.updateTransaction(row.id, write.values, write.expected, write.expectedVersion)
+      const savedType = result.status === "ok" ? result.value.transaction_type ?? result.value.review.kind : undefined
       if (result.status === "ok" && result.value.updated === row.id &&
-          sameReview(result.value.review, write.values)) {
-        this.acknowledge(row.id, write, result.value.review, "Transaction saved. Ordinary Save does not learn a rule.")
+          savedType === write.values.kind &&
+          result.value.review.category === write.values.category &&
+          result.value.review.irregular === write.values.irregular &&
+          result.value.review.group_name === write.values.group_name) {
+         this.acknowledge(row.id, write, result.value.review, "Transaction saved. Ordinary Save does not learn a rule.", {
+          transaction_type: savedType,
+          transfer_status: result.value.transfer_status,
+          paired_transaction_id: result.value.paired_transaction_id,
+           review_version: result.value.review_version,
+         })
+         if (typeof window !== "undefined")
+           window.dispatchEvent(new Event("ledger-transactions-updated"))
       } else if (result.status === "conflict") {
         this.patch({ writes: { ...this.state.writes, [key]: { ...write, status: "conflict" } } })
         this.message(row.id, "Saved values changed in another tab. Your draft is retained. Reload saved values to compare and explicitly rebase.")
@@ -160,12 +189,19 @@ export class TransactionsSessionStore {
     this.readGeneration++
     this.patch({
       loading: false,
-      rows: this.state.rows.map((row) => row.id === id ? saved : row),
+      rows: result.value,
       comparisons: { ...this.state.comparisons, [key]: saved },
     })
-    if (write?.status === "uncertain" && sameReview(saved, write.values) && !sameReview(saved, write.expected)) {
+    const savedIntent = transactionIntentValues(saved)
+    const verifiedRevision = !!write && (saved.review_version ?? 0) === write.expectedVersion + 1
+    if (write?.status === "uncertain" && verifiedRevision &&
+        sameReview(savedIntent, write.values) &&
+        !(savedIntent.kind === write.expectedType && savedIntent.category === write.expected.category &&
+          savedIntent.irregular === write.expected.irregular && savedIntent.group_name === write.expected.group_name)) {
       this.acknowledge(id, write, reviewValues(saved),
-        "Current saved review values equal the submitted fields. Write lock released; this does not establish which request saved them.")
+        "Current saved review values equal the submitted fields at a newer revision. This does not establish which request saved it.",
+        { transaction_type: saved.transaction_type, transfer_status: saved.transfer_status,
+          paired_transaction_id: saved.paired_transaction_id, review_version: saved.review_version })
     } else if (write?.status === "uncertain") {
       this.message(id, "Current saved values do not establish the submitted change (including unchanged values). Write remains locked; do not replay.")
     } else this.message(id, "Saved values loaded for comparison. Your draft has not been replaced. Choose whether to keep it and rebase.")
@@ -174,7 +210,12 @@ export class TransactionsSessionStore {
     const key = transactionKey(id), saved = this.state.comparisons[key], write = this.state.writes[key]
     if (!saved || this.state.knowledgeWrite || this.state.reloading[key] || (write && write.status !== "conflict")) return
     const drafts = { ...this.state.drafts }, writes = { ...this.state.writes }
-    if (keepDraft && drafts[key]) drafts[key] = { ...drafts[key], expected: reviewValues(saved) }
+    if (keepDraft && drafts[key]) drafts[key] = {
+      ...drafts[key],
+      expected: reviewValues(saved),
+      expectedType: saved.transaction_type ?? saved.kind,
+      version: saved.review_version ?? 0,
+    }
     else delete drafts[key]
     delete writes[key]
     this.patch({ drafts, writes })

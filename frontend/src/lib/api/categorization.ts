@@ -32,9 +32,40 @@ const transactionKinds = [
   "expense",
   "income",
   "transfer",
+  "paypal_transfer",
   "investment",
   "contribution",
 ] as const
+export type TransactionKind = (typeof transactionKinds)[number]
+export type TransactionTypeRuleKind = TransactionKind
+export type TransactionTypeRule = {
+  id: number
+  description: string
+  account_scope: string
+  institution_scope: string
+  source_type_scope: string
+  country_scope: string
+  direction_scope: string
+  kind: TransactionTypeRuleKind
+  active: 0 | 1
+  revision: number
+  match_scope: "exact" | "branches"
+}
+export type TypeRulePreview = {
+  rule_id: number
+  revision: number
+  action: "update_type" | "disable"
+  kind?: TransactionTypeRuleKind
+  preview_token: string
+  impacts: { pending: number; derived: number; protected: number }
+}
+export type TypeRuleUpdate = {
+  rule_id: number
+  revision: number
+  action: "update_type" | "disable"
+  kind?: TransactionTypeRuleKind
+  active: 0 | 1
+}
 export type CategorySourceInfo = {
   rows: number
   eligible: number
@@ -364,9 +395,10 @@ export function parseApprovalResult(value: unknown): {
   auto_applied: number
   auto_applied_group_ids: string[]
   remaining_pending: number
+  transfer_pairings?: { transaction_id: number; paired_transaction_id: number }[]
 } {
   const item = object(value)
-  return {
+  const result: ReturnType<typeof parseApprovalResult> = {
     approved: integer(item.approved),
     groups: array(item.groups, positiveId),
     confirmed_group_ids: array(item.confirmed_group_ids, stringId),
@@ -374,6 +406,18 @@ export function parseApprovalResult(value: unknown): {
     auto_applied_group_ids: array(item.auto_applied_group_ids, stringId),
     remaining_pending: integer(item.remaining_pending),
   }
+  if (item.transfer_pairings !== undefined) {
+    result.transfer_pairings = array(item.transfer_pairings, raw => {
+      const pair = object(raw)
+      const transaction_id = positiveId(pair.transaction_id)
+      const paired_transaction_id = positiveId(pair.paired_transaction_id)
+      if (transaction_id === paired_transaction_id) throw new ContractError()
+      return { transaction_id, paired_transaction_id }
+    })
+    const legs = result.transfer_pairings.flatMap(pair => [pair.transaction_id, pair.paired_transaction_id])
+    if (new Set(legs).size !== legs.length) throw new ContractError()
+  }
+  return result
 }
 
 export function parseRules(value: unknown): {

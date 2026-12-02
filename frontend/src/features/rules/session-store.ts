@@ -1,5 +1,6 @@
 import type { Source } from "@/lib/api/categorization"
 import type { ApiResult } from "@/lib/api/transport"
+import { acquireLedgerWrite, ledgerWriteBusy, releaseLedgerWrite } from "../../lib/state/ledger-write-lock.ts"
 import { desiredStateMatches, operationCompatible, workspaceKey, type Operation, type RulesApi, type RulesState, type Workspace } from "./model"
 
 /** App-lifetime, in-memory state only. No browser storage or mutation replay. */
@@ -74,7 +75,7 @@ export class RulesSession {
     if (workspace && this.state.key) this.setWorkspace(this.state.key, { ...workspace, search })
   }
   edit = (operation: Operation | null) => {
-    if (this.state.write || this.applying) return
+    if (this.state.write || this.applying || ledgerWriteBusy()) return
     this.invalidate()
     const workspace = this.workspace()
     const rule = workspace?.rules.find(rule => rule.id === workspace.selected)
@@ -210,12 +211,14 @@ export class RulesSession {
     if (this.applying || this.state.write) return
     const captured = this.capture()
     if (!captured?.draft.preview || this.state.previewing) return
+    if (!acquireLedgerWrite("category-rule-correction")) return
     const epoch = this.epoch
     this.applying = true
     this.set({ write: { ...captured, status: "pending" }, message: "", recoveryMessage: "" })
     const fingerprintVerified = await this.checkFingerprint(captured.source, captured.fingerprint)
     if (!fingerprintVerified || epoch !== this.epoch) {
       this.applying = false
+      releaseLedgerWrite("category-rule-correction")
       this.set({ write: null })
       if (epoch === this.epoch) this.sourceUnavailable()
       return
@@ -230,6 +233,7 @@ export class RulesSession {
     } catch {
       // The non-async API client validates before invoking transport.
       this.applying = false
+      releaseLedgerWrite("category-rule-correction")
       this.invalidate()
       this.failDraft(captured.key, captured.rule.id, true)
       this.set({ write: null, stale: true, message: "The change could not be prepared; no update request was submitted. Your draft is retained. Reload and review it again." })
@@ -244,6 +248,7 @@ export class RulesSession {
       const drafts = { ...workspace.drafts }
       delete drafts[captured.rule.id]
       this.setWorkspace(captured.key, { ...workspace, drafts })
+      releaseLedgerWrite("category-rule-correction")
       this.set({ write: null })
       const source = this.state.source
       const loadId = this.loadId + 1
@@ -252,6 +257,7 @@ export class RulesSession {
         this.set({ message: `Change saved. ${result.value.affected_pending} pending records affected; ${result.value.affected_automatic} automatically derived records affected; ${result.value.protected_manual} manual decisions protected.` })
       }
     } else if (result.status === "conflict" || result.status === "rejected") {
+      releaseLedgerWrite("category-rule-correction")
       this.set({ write: null, stale: true })
       this.failDraft(captured.key, captured.rule.id, true)
       this.set({ message: "The change was not accepted. Your draft is retained. Reload rules, compare saved values, and review against the current revision before applying." })
@@ -283,6 +289,7 @@ export class RulesSession {
       delete drafts[write.rule.id]
       this.setWorkspace(write.key, { ...workspace, drafts })
       const verifiedMessage = "Saved state now matches the requested change at a newer revision. This does not prove the original request applied. Impact counts are unavailable."
+      releaseLedgerWrite("category-rule-correction")
       this.set({ write: null, recoveryMessage: verifiedMessage })
       // Recovery belongs to the captured operation, not a new source/list load.
       // A later explicit reload can refresh the current list without stale writes.

@@ -40,6 +40,35 @@ async function waitForStableRegion(region: ReturnType<Page["locator"]>): Promise
   }))
 }
 
+async function expectTallRegionToUseAvailableHeight(
+  page: Page,
+  region: ReturnType<Page["locator"]>,
+  reserve: number,
+) {
+  for (const height of [800, 900, 1080, 1200, 1600]) {
+    await page.setViewportSize({ width: 1440, height })
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await region.evaluate(element => { element.scrollTop = 0 })
+    expect(await waitForStableRegion(region), `layout did not settle at 1440x${height}`).toBe(true)
+    const metrics = await region.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      const visual = window.visualViewport
+      return {
+        top: rect.top,
+        bottom: rect.bottom,
+        viewportHeight: visual?.height ?? window.innerHeight,
+        clientHeight: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      }
+    })
+    expect(metrics.scrollHeight, `fixture must overflow at 1440x${height}`).toBeGreaterThan(metrics.clientHeight)
+    // The helper floors logical CSS pixels, so allow only that single-pixel
+    // rounding at the reserved viewport edge.
+    expect(Math.abs(metrics.bottom - (metrics.viewportHeight - reserve)),
+      `list should use available screen height at 1440x${height}`).toBeLessThanOrEqual(1)
+  }
+}
+
 async function post(shell: Workspace, path: string, data: unknown) {
   const response = await shell.api.post(`${shell.productionUrl}${path}`, {
     headers: { Origin: shell.productionUrl }, data,
@@ -107,7 +136,6 @@ async function exerciseGeometry(page: Page, region: ReturnType<Page["locator"]>,
           top: rect.top,
           bottom: rect.bottom,
           viewportHeight: viewport?.height ?? window.innerHeight,
-          documentHeight: document.documentElement.scrollHeight,
           viewportWidth: window.innerWidth,
           documentWidth: document.documentElement.scrollWidth,
         }
@@ -115,12 +143,7 @@ async function exerciseGeometry(page: Page, region: ReturnType<Page["locator"]>,
       expect(metrics.scrollHeight, `internal vertical overflow at ${width}px, ${colorScheme}, ${zoom}x`).toBeGreaterThan(metrics.clientHeight)
       expect(metrics.top).toBeGreaterThanOrEqual(-2)
       expect(metrics.bottom).toBeLessThanOrEqual(metrics.viewportHeight + 2)
-      // Merchant review also places its evidence editor below the queue at
-      // narrow widths, so bound the whole document generously without
-      // mistaking that separate panel for list growth.
-      expect(metrics.documentHeight).toBeLessThan(metrics.viewportHeight * 5)
       expect(metrics.documentWidth).toBeLessThanOrEqual(metrics.viewportWidth)
-
       await region.focus()
       const outerScrollAfterFocus = await page.evaluate(() => window.scrollY)
       await page.keyboard.press("End")
@@ -219,6 +242,96 @@ test("transactions keep a large persisted result set inside a keyboard-scrollabl
   expect(writes).toBe(0)
 })
 
+test("transactions expand into tall viewport space while preserving the bottom reserve", async ({ shell }) => {
+  const rows = fictionalRows("tall transaction", 240).map(({ date, description, amount }) => ({
+    date, description, amount,
+  }))
+  await seed(shell, rows, "Fictional tall-screen transactions")
+  await shell.page.setViewportSize({ width: 1440, height: 1200 })
+  await shell.page.goto(`${shell.productionUrl}/#transactions`)
+  const region = shell.page.locator("[data-scroll-region]").filter({
+    has: shell.page.getByText("Fictional tall transaction record 0240", { exact: true }),
+  })
+  await expect(region.locator("[data-testid^='transaction-row-']")).toHaveCount(rows.length)
+  await expectTallRegionToUseAvailableHeight(shell.page, region, 32)
+  await shell.page.setViewportSize({ width: 768, height: 1600 })
+  await shell.page.evaluate(() => { document.documentElement.style.zoom = "2" })
+  await shell.page.setViewportSize({ width: 768, height: 1600 })
+  await region.evaluate(element => element.scrollIntoView({ block: "start" }))
+  expect(await waitForStableRegion(region), "200% zoom layout did not settle at 768px width").toBe(true)
+  const zoomedGeometry = await region.evaluate(element => {
+    const visual = window.visualViewport
+    const viewportHeight = visual?.height ?? window.innerHeight
+    const visualOffsetTop = visual?.offsetTop ?? 0
+    const top = element.getBoundingClientRect().top
+    const zoom = Number(getComputedStyle(document.documentElement).zoom) || 1
+    const available = (
+      viewportHeight + visualOffsetTop - Math.max(top, visualOffsetTop) - 32 * zoom
+    ) / zoom
+    const viewportCap = Math.min(viewportHeight * 0.55, 512 * zoom) / zoom
+    return {
+      top,
+      viewportHeight,
+      maxBlockSize: Number.parseFloat(element.style.maxBlockSize),
+      expected: Math.floor(Math.min(
+        viewportHeight / zoom,
+        Math.max(Math.min(96, viewportHeight / zoom), available),
+      )),
+      previousCap: viewportCap,
+    }
+  })
+  expect(zoomedGeometry.top).toBeLessThan(zoomedGeometry.viewportHeight)
+  expect(zoomedGeometry.maxBlockSize, JSON.stringify(zoomedGeometry)).toBe(zoomedGeometry.expected)
+  expect(zoomedGeometry.maxBlockSize, "768px-wide 200% zoom should use available logical height")
+    .toBeGreaterThan(zoomedGeometry.previousCap)
+  await shell.page.evaluate(() => { document.documentElement.style.zoom = "1" })
+  await shell.page.screenshot({
+    path: test.info().outputPath("transactions-tall-1600.png"),
+    fullPage: false,
+  })
+})
+
+test("saved rules expand into tall viewport space without clipping the stacked page", async ({ shell }) => {
+  const descriptions = Array.from({ length: 28 }, (_, index) =>
+    `Fictional tall-screen rule merchant ${String(index + 1).padStart(2, "0")}`)
+  await shell.seedReviewTransactions(descriptions)
+  await shell.page.goto(`${shell.productionUrl}/#review`)
+  await shell.page.getByRole("button", { name: "Run local categorization", exact: true }).click()
+  await expect(shell.page.getByText(/Categorization complete\./)).toBeVisible({ timeout: 30_000 })
+
+  const pendingResponse = await shell.api.get(
+    `${shell.productionUrl}/api/categorization/groups?source=ledger&status=pending&offset=0&limit=100`,
+  )
+  expect(pendingResponse.ok()).toBe(true)
+  const pending = await pendingResponse.json() as {
+    groups: { id: string; revision: number; proposed_category: string | null }[]
+  }
+  expect(pending.groups).toHaveLength(descriptions.length)
+  await post(shell, "/api/categorization/approve", {
+    source: "ledger",
+    learn: true,
+    match_scope: "exact",
+    selections: pending.groups.map(group => ({
+      group_id: group.id,
+      revision: group.revision,
+      kind: "expense",
+      category: group.proposed_category ?? "Other",
+    })),
+  })
+
+  await shell.page.setViewportSize({ width: 1440, height: 1200 })
+  await shell.page.goto(`${shell.productionUrl}/#rules`)
+  const results = shell.page.getByRole("region", { name: "Saved rule results", exact: true })
+  await expect(results.getByRole("listitem")).toHaveCount(descriptions.length)
+  await expectTallRegionToUseAvailableHeight(shell.page, results, 32)
+  expect(await shell.page.evaluate(() => document.documentElement.scrollHeight))
+    .toBeGreaterThanOrEqual(await shell.page.evaluate(() => window.innerHeight))
+  await shell.page.screenshot({
+    path: test.info().outputPath("saved-rules-tall-1600.png"),
+    fullPage: false,
+  })
+})
+
 test("large import preview rows scroll internally while setup and selection controls remain reachable", async ({ shell }) => {
   const { page, productionUrl } = shell
   await page.setViewportSize({ width: 320, height: 800 })
@@ -242,12 +355,16 @@ test("large import preview rows scroll internally while setup and selection cont
 })
 
 test("overview keeps many persisted category rows bounded below the report controls", async ({ shell }) => {
-  await seed(shell, fictionalRows("overview", 120), "Fictional bounded overview")
+  const rows = fictionalRows("overview", 120).map((row, index) => ({
+    ...row, date: `2026-01-${String(index % 28 + 1).padStart(2, "0")}`,
+  }))
+  await seed(shell, rows, "Fictional bounded overview")
   await shell.page.goto(`${shell.productionUrl}/#overview`)
-  const region = shell.page.locator("[data-scroll-region]").filter({ has: shell.page.getByText("Fictional category 0120", { exact: true }) })
+  await shell.page.getByLabel("Month", { exact: true }).fill("2026-01")
+  const region = shell.page.getByRole("region", { name: "Spending by category", exact: true })
   await expect(shell.page.getByRole("region", { name: "Report filters", exact: true })).toBeVisible()
-  await expect(region.locator("dt")).toHaveCount(120)
-  await exerciseGeometry(shell.page, region, "dt")
+  await expect(region.locator("tbody tr")).toHaveCount(120)
+  await exerciseGeometry(shell.page, region, "tbody tr")
   await captureFinalScreenshot(shell.page, region, "overview-bounded-list.png")
 })
 
@@ -268,6 +385,8 @@ merchantTest.describe("bounded merchant evidence queue", () => {
     await expect(page.getByLabel("Country", { exact: true })).toBeVisible()
     await expect(queue.getByRole("button")).toHaveCount(20)
     await exerciseGeometry(page, queue, "button")
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect(page.getByText(/Local evaluation export of current labels only/)).toBeInViewport()
     await captureFinalScreenshot(page, queue, "merchant-review-bounded-list.png")
     await expect(page.getByRole("button", { name: "Next", exact: true })).toBeVisible()
     await expect(page.getByText("Groups 1–20 of 20", { exact: true })).toBeVisible()

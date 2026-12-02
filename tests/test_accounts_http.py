@@ -57,7 +57,8 @@ class AccountHTTPTests(unittest.TestCase):
         self.assertEqual(created['status'], 'created')
         self.assertEqual(created['operation_id'], token)
         account = created['account']
-        self.assertEqual(set(account), {'id', 'name'})
+        self.assertEqual(set(account), {'id', 'name', 'account_type'})
+        self.assertEqual(account['account_type'], 'regular')
         self.assertIs(type(account['id']), int)
         self.assertEqual(headers['Cache-Control'], 'no-store')
         self.assertEqual(self.request('GET', '/api/accounts/creation?operation_id=' + token)[:2],
@@ -88,7 +89,8 @@ class AccountHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(set(listing), {'accounts'})
         self.assertIn(account, listing['accounts'])
-        self.assertTrue(all(set(item) == {'id', 'name'} for item in listing['accounts']))
+        self.assertTrue(all(set(item) == {'id', 'name', 'account_type'}
+                            for item in listing['accounts']))
         self.assertNotIn('PRIVATE FICTIONAL PURCHASE', json.dumps(listing))
         self.assertEqual(headers['Cache-Control'], 'no-store')
         status, replay, _ = self.request('POST', '/api/preview',

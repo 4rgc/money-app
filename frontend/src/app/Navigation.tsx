@@ -12,13 +12,16 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { routes, type RouteKey } from "@/app/route"
+import { Button } from "@/components/ui/button"
 
-const primaryRoutes: readonly RouteKey[] = [
-  "overview",
+const planningRoutes: readonly RouteKey[] = ["overview", "budgets", "recurring"]
+const dataRoutes: readonly RouteKey[] = [
   "review",
   "transactions",
   "imports",
   "rules",
+  "backup",
+  "paypalReconciliation",
 ]
 
 type NavigationProps = {
@@ -37,6 +40,7 @@ export function Navigation({ route }: NavigationProps) {
         <a
           className="flex min-h-11 items-center gap-3 rounded-md text-sidebar-foreground"
           href="#overview"
+          onClick={closeMobileNavigation}
         >
           <span
             aria-hidden="true"
@@ -51,15 +55,18 @@ export function Navigation({ route }: NavigationProps) {
             </span>
           </span>
         </a>
+        {isMobile && <Button variant="outline" className="min-h-11 w-full whitespace-normal"
+          onClick={() => setOpenMobile(false)}>Close navigation</Button>}
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Workspace</SidebarGroupLabel>
+          <SidebarGroupLabel>Planning</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {primaryRoutes.map((key) => (
+              {planningRoutes.map((key) => (
                 <SidebarMenuItem key={key}>
                   <SidebarMenuButton
+                    className="h-auto min-h-11 min-w-11 [&>span:last-child]:whitespace-normal [&>span:last-child]:overflow-visible [&>span:last-child]:text-clip"
                     isActive={route === key}
                     render={
                       <a
@@ -77,15 +84,24 @@ export function Navigation({ route }: NavigationProps) {
           </SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>
+          <SidebarGroupLabel>Data</SidebarGroupLabel>
+          <SidebarGroupContent><SidebarMenu>{dataRoutes.map(key =>
+            <SidebarMenuItem key={key}><SidebarMenuButton className="h-auto min-h-11 min-w-11 [&>span:last-child]:whitespace-normal [&>span:last-child]:overflow-visible [&>span:last-child]:text-clip" isActive={route === key}
+              render={<a href={routes[key].hash} aria-current={route === key ? "page" : undefined} onClick={closeMobileNavigation} />}>
+              <span>{routes[key].title}</span>
+            </SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu></SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
           <details
             className="developer-tools"
             open={route === "merchantReview"}
           >
-            <summary>Developer tools</summary>
+            <summary className="min-h-11!">Developer tools</summary>
             <SidebarGroupContent>
               <SidebarMenu>
                 <SidebarMenuItem>
                   <SidebarMenuButton
+                    className="h-auto min-h-11 min-w-11 [&>span:last-child]:whitespace-normal [&>span:last-child]:overflow-visible [&>span:last-child]:text-clip"
                     isActive={route === "merchantReview"}
                     render={
                       <a

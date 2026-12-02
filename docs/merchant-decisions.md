@@ -72,19 +72,18 @@ Historical decision previews and broader accounting workflows are incomplete.
 
 ## Exact and branch scope (operationally verified in preview)
 
-Branch-scope support and optional place corroboration are operationally verified
-in the local preview environment with the current code and Places index. Existing
-and legacy rules stay exact-only unless the user explicitly broadens them; they
-are never silently upgraded. The preview workspace is at schema v6. The existing
-ledger database was left untouched and has not yet been migrated.
+Branch-scope support and optional place corroboration were operationally verified
+in the historical schema-v6 preview with its Places index. Existing and legacy
+rules stay exact-only unless the user explicitly broadens them; they are never
+silently upgraded. That historical check does not establish the schema of another
+workspace or activation of the current working source.
 
-Before starting the updated app against an existing v5 ledger, make a private
-pre-upgrade backup. The current app performs the v5-to-v6 rule migration and
-then the v6-to-v7 persistent-account migration on startup;
-do not infer that the untouched ledger has already been migrated from the
-preview check. A populated migration failure/retry regression verifies rollback
-and retry preservation; the existing ledger still requires its own backed-up
-startup to migrate.
+Current working source includes later versioned migrations. Production migration
+and deployment are on hold; do not start migration-capable source against a private
+ledger until activation is separately approved. Before an approved update, identify
+its owner, stop it safely and verify a private pre-upgrade backup. Populated
+fictional migration failure/retry regressions establish rollback preservation,
+not permission to migrate a real workspace.
 
 For an existing rule, open **Correct a saved categorization rule**, choose
 **Change exact/branch reuse scope**, select **Explicit whole-token branches**,
@@ -113,7 +112,28 @@ Implementation and focused verification are recorded in completed tasks
 [3.15–3.17](../openspec/changes/build-budget-tracker/tasks.md). Preview
 operations were verified without model requests; the real ledger was not
 modified. These features do not qualify retrieval quality or unattended
-categorization: tasks 3.5, 3.9 and 3.10 remain incomplete.
+categorization: tasks 3.5 and 3.10 remain incomplete. Task 3.9 has the separate
+regression evidence below.
+
+## Persistence and correction regression evidence
+
+Task 3.9 is verified by these fictional-data regressions:
+
+| Required behavior | Passing tests |
+| --- | --- |
+| Separate provenance survives restart; unknown confidence stays unknown | `test_merchant_rules.test_separate_merchant_and_category_provenance_survive_restart` |
+| Identity alone leaves category unresolved without category provenance | `test_merchant_rules.test_identity_only_exact_mapping_bypasses_model_and_keeps_category_unresolved` |
+| Cache reuse and account/source isolation | `test_categorization_jobs.test_cache_same_evidence_reused_and_account_context_distinct`, `test_persistent_cache_isolated_by_account_and_sample_source_hash` |
+| Model, prompt, category-set and normalization changes independently reject stale cache | `test_categorization_jobs.test_each_category_cache_dependency_invalidates_independently` |
+| Index/matching changes preserve confirmed knowledge and unrelated categories | `test_categorization_merchant_learning.test_index_refresh_reconsiders_places_not_independent_category_or_confirmed_knowledge`, `test_matching_version_reconsiders_pending_evidence_without_rewriting_confirmed_history`, `test_merchant_rules.test_public_index_refresh_keeps_user_merchant_and_saved_rule` |
+| Correction, disable and alias exclusion protect unrelated rules, manual decisions, non-expenses and samples | `test_categorization_merchant_learning.test_category_correction_preserves_unrelated_manual_nonexpense_and_sample_history`, `test_disable_preserves_unrelated_manual_nonexpense_and_sample_history`, `test_alias_exclusion_preserves_unrelated_manual_nonexpense_and_sample_history` |
+
+The five focused suites passed 98 tests. Subsequent root integration passed
+398 Python and nine JavaScript tests; all 37 legacy browser journeys also passed,
+including the restored always-review reason display. Tests compare retained
+source and signed amounts where derived results change. This verifies persistence,
+cache isolation and correction protections, not held-out accuracy or unattended
+categorization.
 
 ## Local-data handling
 

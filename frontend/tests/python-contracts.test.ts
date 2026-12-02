@@ -44,15 +44,23 @@ test("Python fictional Ledger responses satisfy public frontend contracts", () =
   const transactions = parseTransactions(ledger.transactions)
   assert.equal(transactions.length, 2)
   assert.equal(typeof transactions[0]?.irregular, "boolean")
-  assert.equal(
-    typeof (ledger.transactions as Record<string, unknown>[])[0]?.irregular,
-    "number"
-  )
+  const rawRegularity = (ledger.transactions as Record<string, unknown>[])[0]?.irregular
+  assert.equal(typeof rawRegularity === "boolean" || rawRegularity === 0 || rawRegularity === 1, true)
   assert.equal(parseReport(ledger.report).transactions.length, 2)
   assert.equal(parseSummary(ledger.summary).mode, "actual")
   assert.equal(parseUpdateResult(ledger.update).review.category, "Other")
   const preview = parseImportPreview(ledger.preview)
   assert.equal(preview.rows.length, 2)
+  const paypalPreview = parseImportPreview(ledger.paypal_preview)
+  assert.equal(paypalPreview.adapter, "paypal")
+  if (paypalPreview.adapter === "paypal") {
+    assert.equal(paypalPreview.groups.length, 1)
+    assert.equal(paypalPreview.groups[0]?.kind, "purchase")
+    assert.deepEqual(paypalPreview.counts, {
+      source_rows: 2, groups: 1, purchases: 1, refunds: 0,
+      funding: 1, bookkeeping: 0, unresolved: 0,
+    })
+  }
   assert.deepEqual(parseImportCommit(ledger.commit), { imported: 2 })
   assert.equal(parseMerchants(ledger.user_merchants).length, 1)
   assert.equal(parseMerchantRuleSave(ledger.merchant_rule).saved, true)

@@ -14,6 +14,10 @@ export function TransactionEvidence({ row }: { row: Transaction }) {
         <div><dt className="text-muted-foreground">Account</dt><dd className="break-words [overflow-wrap:anywhere]">{row.account}</dd></div>
         <div><dt className="text-muted-foreground">Source</dt><dd>Import {row.import_id} · row {row.source_row}</dd></div>
       </dl>
+      {row.transfer_status === "paired" && row.paired_transaction_id !== null &&
+        <p className="text-sm font-medium">Personal transfer · paired transaction {row.paired_transaction_id}. Pairing details are read only.</p>}
+      {row.transfer_status === "legacy" &&
+        <p className="text-sm font-medium">Previously confirmed transfer · no counterpart is recorded. This history was not paired by the current workflow.</p>}
       {row.possible_duplicate && <p className="text-sm">Possible duplicate · retained for review, not proven duplicate.</p>}
       {row.classification_status && <p className="text-sm">Classification: {row.classification_status}{row.classification_status === "review" ? " · Saved rule needs review" : ""}</p>}
       {row.merchant_name && <p className="break-words text-sm [overflow-wrap:anywhere]">Merchant: {row.merchant_name}. Identity alone does not establish a category.</p>}

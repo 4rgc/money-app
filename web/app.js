@@ -124,7 +124,7 @@ function transactionRow(transaction) {
     const outcome = transaction.category_provenance ? JSON.parse(transaction.category_provenance) : null;
     const identity = transaction.merchant_name ? ` · ${transaction.merchant_name}` : '';
     descriptionCell.append(el('small', `${transaction.classification_status === 'review'
-      ? `Rule needs review (${outcome?.reason ?? 'classification review'})`
+      ? `Rule needs review (${transaction.classification_reason ?? outcome?.reason ?? 'classification review'})`
       : `Saved rule applied${identity}`}`));
   }
   cell(row, descriptionCell);

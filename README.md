@@ -2,6 +2,14 @@
 
 A local-only personal budgeting app for CAD accounts. **Working first slice:** CSV/TSV preview and import, duplicate review, transaction type/category editing, regular/irregular labels, optional group labels, and regular/all actual-spending totals by month and category. SQLite persists locally.
 
+The opt-in replacement frontend also implements dashboards, future budgets,
+recurring payments, allocation editing and browser backup/restore. Its automated
+integration gate passes; user acceptance remains open. **Default cutover and other
+private deployments remain on hold.** The separately authorized preview at
+**http://127.0.0.1:43119** now runs the verified reconciliation release at schema
+13 after a private backup and staged upgrade. Existing records and spending
+contributions were preserved; no import, reprocessing or reconciliation was run.
+
 ## Run
 
 Requires Python 3.11+. No Python packages, cloud accounts or bank credentials needed.
@@ -39,6 +47,64 @@ Without `--text-column`, common description, merchant, payee, location and notes
 
 In the replacement **Rules** screen, **Search rules** filters merchant names, saved descriptions, categories and account scopes. Search ignores case and full-width variants; every word must match somewhere in the saved evidence. Clear search restores the list. A selected rule and its unsaved edits remain open even when filtered out. Ledger and prepared-sample queries are kept separately in the current session.
 
+Working source also offers separate **Currently classified by this rule** and
+**Matches current scope** views for category/type rules. Matching alone does not
+prove application or allow overwriting protected decisions. Inspect signed CAD
+amounts and original source rows before using **Preview rule deletion**. Deletion
+requires explicit confirmation and differs from Pause/Disable: it removes normal
+visibility and future reuse while retaining audit history. A lost reply stays
+locked until **Check exact deletion operation** verifies its receipt; deletion
+is never replayed automatically. These follow-up controls are available in the
+separately approved schema-13 preview release.
+
+### PayPal follow-up (preview release)
+
+Regular-account descriptions containing literal `paypal`, ignoring case, can
+propose **PayPal transfer** without the model. Explicit acceptance and optional
+learning consent remain required; protected decisions and confirmed rules take
+precedence. This is not a category or a confirmed funding match.
+
+Working source also provides **Preview retained-evidence
+re-evaluation** from a retained group's inspector. Review its policy and projected
+effects, then explicitly confirm. Missing CAD evidence remains unresolved; browsing
+does not dismiss notifications. If a reply is lost, use **Check exact re-evaluation
+operation**, including after navigation, rather than resubmitting. The release
+upgrade does not itself reprocess retained groups; confirmation remains explicit.
+See [PayPal verification and recovery](docs/paypal-verification.md) for supported
+roles, exact CAD evidence requirements and the deployment boundary.
+The [final follow-up verification](docs/rules-paypal-followup-verification.md)
+records the completed fictional-data gate and remaining manual/source limits.
+
+### Reconcile older categorized bank PayPal charges
+
+The temporary **PayPal reconciliation** page (`#paypal-reconciliation`) handles
+an existing bank Expense/category decision and its imported PayPal purchase.
+It is available in the approved preview release. Refresh old tabs before use;
+the upgrade invalidated their previous workspace identity.
+
+1. If the PayPal lifecycle is still unsupported, inspect Notifications and preview
+   retained-evidence re-evaluation first. Missing CAD evidence cannot be guessed.
+2. Reload reconciliation inventory and inspect a bank charge. Missing, tied,
+   already-used or linked funding remains explained rather than forced.
+   Inspect scrolls to **Review this correction** and moves keyboard focus there,
+   including after the inventory resizes.
+3. Preview the bank and merchant correction. Check original rows, dates, category,
+   regularity/group and the two records' before/after all-date actual spending.
+4. Separately opt into exact future bank-type and PayPal merchant-category reuse
+   if wanted. The preview lists the scopes; broad useful rules are not deleted.
+5. Explicitly confirm. The bank retains its metadata but becomes excluded matched
+   funding; the PayPal purchase supplies spending once with the confirmed category.
+   Protected bank decisions require specific consent. Conflicting protected merchant
+   decisions and allocation/recurrence links require separate resolution.
+
+Future **exact matches** can reuse the consented knowledge in either import order
+without this page. One-off corrections learn nothing; changed descriptions,
+ambiguous/missing evidence and protected exceptions may still need review.
+Regularity and group are carried to this purchase, not learned for future imports.
+A lost reply stays globally locked across navigation until **Check exact
+reconciliation operation** verifies the submitted receipt. Never resubmit an
+unknown write. See [reconciliation verification](docs/paypal-reconciliation-verification.md).
+
 ### Local automatic categorization
 
 The **Automatic categorization** section runs the configured local model over imported transactions or, optionally, a prepared descriptions-only sample CSV. Canonical spending categories are Dining, Home, Health, Entertainment, Groceries, Transportation, Shopping, Utilities and Other; Uncategorized remains a review state. It groups repeated descriptions, presents category and type suggestions, and keeps unresolved exceptions visible for review. Each ready card has its own **✓ Confirm this card** action. The checkbox on a card is only for bulk selection; “Select ready suggestions on this page” selects ready cards only. Confirm selected applies up to 100 selected groups, and selections can span pages. Exceptions remain visible but are not included in ready bulk selection. The **Reuse confirmed categories for matching descriptions** control is on by default for a new review; turn it off before confirming to make that confirmation one-off. Learning occurs only when you confirm, not by selecting the checkbox. The separate advanced exact-description option is off by default and applies only to imported transactions.
@@ -55,7 +121,7 @@ Individual drafts and save locks remain in memory across pagination and navigati
 
 Exact-versus-branch rule scope and optional local-place corroboration are operationally verified in the local preview environment with the current code and Places index. Existing saved rules remain exact-only unless explicitly broadened. To opt an existing rule in, open **Correct a saved categorization rule**, choose **Change exact/branch reuse scope**, select **Explicit whole-token branches**, then **Preview correction** and **Apply correction**. This previews affected history and protects manual decisions. For a new confirmation, the unchecked **Also reuse for explicit whole-token merchant branches** option is the separate consent; the exact-only default does not silently broaden old rules.
 
-Optional local-place corroboration is read-only evidence, never a category source. Configure it independently of the label-review workflow with `--merchant-index /path/to/local-merchant-index.sqlite` when starting the app; `--review-labels` is not required for categorization. Missing index/place/location is unknown rather than a global gate; source-brand or location conflicts and ambiguous evidence remain for review. The place-corroboration preview was checked at schema v6. The updated app now upgrades older databases through schema v7 for persistent accounts on startup; make a private pre-upgrade backup and coordinate the restart before using an existing ledger. Populated migration rollback/retry is covered by regression tests. See [merchant decisions and limits](docs/merchant-decisions.md). This does not qualify merchant retrieval or unattended categorization; tasks 3.5, 3.9 and 3.10 remain incomplete.
+Optional local-place corroboration is read-only evidence, never a category source. Configure it independently of the label-review workflow with `--merchant-index /path/to/local-merchant-index.sqlite` when starting the app; `--review-labels` is not required for categorization. Missing index/place/location is unknown rather than a global gate; source-brand or location conflicts and ambiguous evidence remain for review. The place-corroboration preview was historically checked at schema v6; working source now includes subsequent migrations. Startup can migrate a database, so do not use an existing private ledger until the deployment hold is lifted and its owner, backup and restart are coordinated. Populated migration rollback/retry is covered by fictional regressions. See [merchant decisions and limits](docs/merchant-decisions.md). Provenance/cache/protected-correction task 3.9 is verified; merchant retrieval and unattended categorization qualification in 3.5 and 3.10 remain incomplete.
 
 The local completion service defaults to `http://127.0.0.1:9292/v1/completions` and model `intern-decision-4b-q8`. Override with `--category-endpoint` and `--category-model` if using a different loopback service. Each request allows 30 seconds, including on-demand model loading, with at most two attempts. Use `--category-timeout` to adjust that deadline (greater than zero, maximum 60 seconds). A stopped job is not automatically restarted; after restoring the service, run categorization again. Existing proposals remain reviewable. To preview the prepared categorization examples, run `python3 -m money.server --categorization-samples data/categorization/samples.csv`. Prepared sample inputs are read-only; review approvals are stored separately and do not import rows into the ledger, set transaction types, or create merchant-identity gold labels.
 
@@ -76,13 +142,25 @@ The index is optional; when absent or unreadable the screen says suggestions are
 
 The complete target requirements and phased checklist are in [the OpenSpec change](openspec/changes/build-budget-tracker/proposal.md), with [design](openspec/changes/build-budget-tracker/design.md) and [tasks](openspec/changes/build-budget-tracker/tasks.md). User decisions are in the [wayfinder map](https://github.com/4rgc/money-app/issues/1).
 
-Automatic categorization proposals and explicit bulk review are available, but have not been qualified against held-out labels; scores are uncalibrated and must not be interpreted as accuracy. Evaluated merchant retrieval, calibrated unattended-acceptance thresholds and gold labels remain incomplete. Bank-specific adapters and reusable import mappings, PDF extraction, transfer matching, structured trade parsing, payroll inputs, reimbursement linking, proration/plans, subscriptions, budget targets and trend charts remain incomplete. Reports currently show actual reviewed expenses only.
+Automatic categorization proposals and explicit bulk review are available, but have not been qualified against held-out labels; scores are uncalibrated and must not be interpreted as accuracy. Evaluated merchant retrieval, calibrated unattended-acceptance thresholds and gold labels remain incomplete. Representative bank qualification, reusable mappings, import rollback/reopen, PDF extraction and structured trade parsing remain incomplete. TFSA/RRSP and payroll planning are a scaffolded follow-on, not implemented.
+
+The replacement frontend's expansion is implemented and automatically verified:
+
+- **Overview:** explicit month, independent regular/all and actual/prorated scope, signed category/month trends and source-linked contribution pages. Calendar coverage stays unverified; comparisons are provisional.
+- **Budgets:** optional regular category targets and optional planned net income for future months. Blank means untargeted; zero is an explicit target. Saved targets and forecasts do not create transactions or establish actual cash remaining.
+- **Recurring payments:** separately confirmed Bills/Subscriptions and conservative evidence suggestions. Forecasts remain estimates, not spending; missing imports do not mean cancellation.
+- **Allocations:** explicit refund/reimbursement links attribute linked portions to original expenses; group and annual schedules replace rather than add actual charges in prorated reports. Group monthly schedules conserve exact source/category totals and share rounding with any unallocated plan remainder.
+- **Backup and restore:** local verified download and staged upload/preview, with explicit replacement confirmation, verified recovery copy and lost-reply reconciliation. The optional merchant-label workspace/source pair remains separate.
+
+These features are available in the separately approved preview release. That
+activation is not final usability acceptance or permission for default cutover
+or another private deployment.
 
 ## Privacy and backup
 
 Everything runs on your desktop. Categorization uses a configured loopback model endpoint; there is no remote fallback. The app binds only to loopback and rejects cross-origin writes. It is not designed for public hosting or multi-user use. Data is not application-encrypted; protect your desktop account and disk. Source files and financial data must never enter this repository.
 
-To back up: stop the app and copy the database (`data/money.db` by default, or the path supplied with `--db`) to a private location outside the checkout. To restore: stop the app, keep a copy of the existing database, replace it with the backup and restart. Schema migration and backup/restore coverage exist, but keep a separate pre-upgrade backup before updating. Store private exports and custom databases outside the checkout or under the ignored `data/` directory.
+For the existing release, stop its owning app before copying the database (`data/money.db` by default, or the path supplied with `--db`) to a private location outside the checkout. To restore offline, stop the owner, preserve the existing database and use a verified compatible backup; restarting newer source can migrate it. Never copy only a live SQLite main file and assume committed WAL records are included. The replacement frontend adds a browser snapshot/restore workflow verified with fictional integration tests; this does not authorize activating it against private data. Keep a separate pre-upgrade backup before an approved update. Store private exports and custom databases outside the checkout or under the ignored `data/` directory.
 
 If opt-in merchant-label review is enabled, stop the app and back up `data/merchant-evaluation/review.sqlite` **together with the unchanged prepared `review.csv`**. The workspace verifies the source fingerprint on startup, so restoring only one of the pair can make prior review decisions unusable. The optional public merchant index is rebuildable and does not contain review decisions. The downloaded confirmed-labels CSV is an evaluation export, not a complete workspace backup; unlinked names and review provenance may not appear in it. Keep all of these files private and outside version control.
 
@@ -127,7 +205,7 @@ Transactions can disclose stored original row cells and mapping read-only, inclu
 
 #### Long data lists
 
-The replacement frontend bounds long collections with a shared, focusable native scroll region sized to the visible viewport. This applies to lists and tables on Overview, Review, Transactions, Imports, Rules and Merchant identity evaluation, plus potentially large retained-source disclosures. Headings, filters, pagination and actions remain outside the collection region. Rows are not virtualized or discarded, the page body is not clipped, and selection, drafts and scroll position remain available during review. Observer feedback from resize, mutation and scroll updates is guarded to prevent height clamping. Combined tests pass, and fictional screenshots were reviewed at 320, 768 and 1440px, including 200% CSS zoom. Actual OS zoom, screen-reader and whole-app acceptance remain outstanding; see [frontend rewrite verification](docs/frontend-rewrite-verification.md).
+The replacement frontend bounds long collections with a shared, focusable native scroll region. Long lists use the actual remaining viewport below their top edge, less a small reserved space for following content. Offscreen regions get a small fallback; short lists keep their natural height. This applies to lists and tables on Overview, Review, Transactions, Imports, Rules and Merchant identity evaluation, plus potentially large retained-source disclosures. Headings, filters, pagination and actions remain outside the collection region. Rows are not virtualized or discarded, the page body is not clipped, and selection, drafts and scroll position remain available during review. Observer feedback from resize, mutation and scroll updates is guarded to prevent height clamping. Combined tests pass across viewport heights of 800–1600px, at 768px width with 200% CSS zoom, in both OS themes, alongside the existing 320/768/1440px checks. Actual OS zoom, screen-reader and whole-app acceptance remain outstanding; see [frontend rewrite verification](docs/frontend-rewrite-verification.md).
 
 #### Persistent import accounts
 
@@ -140,6 +218,18 @@ If a creation reply is lost, use the account-creation recovery action before try
 **Upgrade precaution:** persistent accounts require a database migration, separately from the frontend rewrite. Keep a private pre-upgrade backup before starting updated Python code against an existing ledger. Migration links old imports and transactions to stable account IDs while retaining original names, raw evidence, amounts, decisions, account-scoped rules and name-derived replay protection. Do not assume an older Python release can open the upgraded database.
 
 For a coordinated upgrade, stop the app, copy the database to a private location outside git, then start the updated app with the same `--db` path. To roll back the database, stop the app, preserve a copy of the newer database, restore the pre-upgrade backup and use the compatible release. Restoring that backup excludes any changes made after it, so retain the newer copy for explicit recovery. Replacing frontend assets alone does not reverse a migration. Development checks use isolated fictional databases; they do not authorize upgrading a running workspace.
+
+#### Foreign-currency PayPal purchases
+
+Working source uses schema 15. Under **Imports > Foreign-currency charges**, save a conversion rule per bank or card account (billing currency, Bank of Canada rate, fee, rounding). Rules are explicit and revisioned; nothing is guessed. **Refresh rates** is the only network action in this feature: it downloads the public Bank of Canada rate table and holiday list and sends no account names, dates or amounts. Dates the Bank did not publish use the last published rate; dates after the latest rate use the Bank's official holiday list, which covers upcoming holidays only. Stored rates keep working offline, and a failed refresh leaves them unchanged.
+
+A PayPal purchase in another currency is matched to one account charge within 24 hours (one calendar day when a time is missing) and under 50 cents from the expected amount. Anything less certain appears in **Review > PayPal purchases** and Notifications, where you choose a charge, preview the change and confirm it. Matching never changes existing categories, Transfers or allocations. A USD match leaves the CAD value unavailable, and reports mark that coverage incomplete. Before upgrading a ledger, back it up as described above. See [PayPal currency verification](docs/paypal-currency-verification.md).
+
+#### Transfers
+
+Transfer pairing is implemented and verified in isolated fictional databases. An unmatched negative Transfer is an expense; an unmatched positive Transfer offsets expenses. Only a unique, exact opposite-signed CAD-cent match across different owned accounts is a Personal transfer. Unpaired Transfers remain editable in Review. Older confirmed Transfers retain their non-spending treatment without fabricated pairs. See the [transfer verification results and upgrade limits](docs/transfers-verification.md).
+
+The transfer UI was inspected in fictional desktop, phone and CSS-zoom screenshots. Actual OS zoom, screen-reader review and whole-app acceptance remain open. With explicit authorization, the preview at [127.0.0.1:43119](http://127.0.0.1:43119/) was upgraded from schema 7 to schema 8 on 2026-11-24. The default-ledger server was left untouched, and this preview upgrade does not authorize default frontend cutover or other private database upgrades. Any further private upgrade requires a private backup and separate authorization.
 
 ### Checks
 

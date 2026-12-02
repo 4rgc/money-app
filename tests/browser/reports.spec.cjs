@@ -21,12 +21,14 @@ const mixedHistory = [
   {
     account: 'Card',
     rows: [
+      '2026-12-02,Card payment received,70.00',
       '2026-12-04,Market east,-12.34',
       '2026-12-05,Market west,-10.66',
       '2026-12-06,Trip restaurant,-40.00',
       '2026-12-07,Bookshop,-20.15',
     ],
     reviews: [
+      {description: 'Card payment received', kind: 'transfer', category: 'Payments'},
       {description: 'Market east', kind: 'expense', category: 'Groceries'},
       {description: 'Market west', kind: 'expense', category: 'Groceries'},
       {description: 'Trip restaurant', kind: 'expense', category: 'Dining', irregular: true, group_name: 'Japan trip'},
@@ -49,6 +51,15 @@ test.describe('mixed accounts and months', () => {
 
   test('monthly totals combine accounts and exclude non-expense transaction types', async ({page}) => {
     await page.goto('/');
+    const transactions = await page.request.get('/api/transactions').then(response => response.json());
+    const outgoing = transactions.find(transaction =>
+      transaction.account === 'Checking' && transaction.description === 'Card payment');
+    const incoming = transactions.find(transaction =>
+      transaction.account === 'Card' && transaction.description === 'Card payment received');
+    expect(outgoing).toMatchObject({amount_cents: -7000, transaction_type: 'transfer',
+      transfer_status: 'paired', paired_transaction_id: incoming.id});
+    expect(incoming).toMatchObject({amount_cents: 7000, transaction_type: 'transfer',
+      transfer_status: 'paired', paired_transaction_id: outgoing.id});
     await expect(total(page)).toHaveText('$44.30');
 
     await page.getByLabel('Month', {exact: true}).fill('2026-12');

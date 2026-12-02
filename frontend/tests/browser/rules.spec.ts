@@ -1,5 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test"
+import { writeFile } from "node:fs/promises"
 import { test, expect } from "./fixtures"
+import { lifecycleContrast } from "./lifecycle-contrast"
 import {
   parseGroupPage,
   parseRules,
@@ -123,6 +125,164 @@ function ruleButton(page: Page, rule: CategorizationRule) {
 async function openRule(shell: Workspace, rule: CategorizationRule) {
   await shell.page.goto(`${shell.productionUrl}/#rules`)
   await ruleButton(shell.page, rule).click()
+}
+
+test("rule lifecycle: distinct provenance and matches, retained source, cancel and explicit category deletion", async ({ shell }) => {
+  const { add, saved } = await seed(shell)
+  await add([anchor])
+  await openRule(shell, saved[0])
+  const panel = shell.page.getByRole("region", { name: "Category rule transactions and deletion", exact: true })
+  await expect(panel.getByRole("status")).toContainText("1 transactions in this view")
+  await expect(panel.getByText("-$12.00", { exact: true })).toBeVisible()
+  await panel.getByText("Original source row", { exact: true }).click()
+  await expect(panel.getByText(/Unchanged original cells/)).toBeVisible()
+  await panel.getByRole("button", { name: "Matches current scope", exact: true }).click()
+  await expect(panel.getByRole("status")).toContainText("2 transactions in this view")
+  await expect(panel.getByText("Protected manual or linked decision.")).toBeVisible()
+  await panel.getByRole("button", { name: "Preview rule deletion", exact: true }).click()
+  await expect(panel.getByText(/Deletion preview: 0 pending, 1 derived, 1 protected/)).toBeVisible()
+  await expect(panel.getByRole("button", { name: "Delete rule", exact: true })).toBeDisabled()
+  await panel.getByRole("button", { name: "Cancel deletion", exact: true }).click()
+  await expect(panel.getByRole("button", { name: "Preview rule deletion", exact: true })).toBeFocused()
+  expect(await rules(shell)).toHaveLength(1)
+  await panel.getByRole("button", { name: "Preview rule deletion", exact: true }).click()
+  await panel.getByRole("checkbox").check()
+  await panel.getByRole("button", { name: "Delete rule", exact: true }).click()
+  await expect(shell.page.getByLabel("Rule deletion status", { exact: true })).toContainText("Rule deleted")
+  expect(await rules(shell)).toHaveLength(0)
+  await expect(shell.page.getByRole("heading", { name: "Saved category rules", exact: true })).toBeFocused()
+  const rows = await transactions(shell)
+  expect(rows.map(row => row.category)).toEqual(["Groceries", "Uncategorized"])
+})
+
+test("rule lifecycle: type deletion lost reply stays locked across routes until exact receipt recovery", async ({ shell }, info) => {
+  await seed(shell)
+  await shell.page.goto(`${shell.productionUrl}/#rules`)
+  const typePanel = shell.page.getByRole("region", { name: "Type rule transactions and deletion", exact: true })
+  await typePanel.getByRole("button", { name: "Preview rule deletion", exact: true }).click()
+  await typePanel.getByRole("checkbox").check()
+  let writes = 0
+  await shell.page.route("**/api/transaction-type-rules/update", async route => {
+    writes++
+    const saved = await route.fetch()
+    expect(saved.ok()).toBe(true)
+    await route.abort("failed")
+  })
+  await typePanel.getByRole("button", { name: "Delete rule", exact: true }).click()
+  await expect(shell.page.getByLabel("Rule deletion status", { exact: true })).toContainText("outcome unknown")
+  for (const colorScheme of ["light", "dark"] as const) {
+    await shell.page.emulateMedia({ colorScheme })
+    const path = info.outputPath(`rule-recovery-${colorScheme}-contrast.json`)
+    await writeFile(path, JSON.stringify(await lifecycleContrast(shell.page.getByLabel("Rule deletion status", { exact: true })), null, 2))
+    await info.attach(`Rule recovery ${colorScheme}`, { path, contentType: "application/json" })
+  }
+  await expect(shell.page.getByRole("button", { name: "Change category", exact: true })).toBeDisabled()
+  await shell.page.getByRole("link", { name: "Overview", exact: true }).first().click()
+  await shell.page.getByRole("link", { name: "Rules", exact: true }).first().click()
+  await expect(shell.page.getByLabel("Rule deletion status", { exact: true })).toContainText("outcome unknown")
+  await shell.page.getByRole("button", { name: "Check exact deletion operation", exact: true }).click()
+  await expect(shell.page.getByLabel("Rule deletion status", { exact: true })).toContainText("Rule deleted")
+  await expect(shell.page.getByRole("heading", { name: "Saved transaction type rules", exact: true })).toBeFocused()
+  expect(writes).toBe(1)
+  expect(await rules(shell)).toHaveLength(1)
+})
+
+test("rule lifecycle: stale deletion and inspection cannot overwrite another tab's manual correction", async ({ shell }) => {
+  const { add, saved } = await seed(shell)
+  await add([anchor])
+  await openRule(shell, saved[0])
+  const panel = shell.page.getByRole("region", { name: "Category rule transactions and deletion", exact: true })
+  await panel.getByRole("button", { name: "Preview rule deletion", exact: true }).click()
+  await panel.getByRole("checkbox").check()
+  const all = await shell.api.get(`${shell.productionUrl}/api/transactions`)
+  const row = (await all.json()).sort((left: { id: number }, right: { id: number }) => left.id - right.id).at(-1)
+  await post(shell, "/api/update", { id: row.id,
+    expected: { kind: row.kind, category: row.category, irregular: row.irregular, group_name: row.group_name },
+    expected_review_version: row.review_version,
+    changes: { kind: "expense", category: "Health", irregular: false, group_name: "" } })
+  await panel.getByRole("button", { name: "Delete rule", exact: true }).click()
+  await expect(shell.page.getByLabel("Rule deletion status", { exact: true })).toContainText("not accepted")
+  expect(await rules(shell)).toHaveLength(1)
+  expect((await transactions(shell)).at(-1)?.category).toBe("Health")
+  await panel.getByRole("button", { name: "Matches current scope", exact: true }).click()
+  await expect(panel.getByRole("status")).toContainText("2 protected matches")
+})
+
+test("rule lifecycle: a verified absent deletion permits only a fresh explicit attempt", async ({ shell }) => {
+  const { saved } = await seed(shell)
+  await openRule(shell, saved[0])
+  const panel = shell.page.getByRole("region", { name: "Category rule transactions and deletion", exact: true })
+  await panel.getByRole("button", { name: "Preview rule deletion", exact: true }).click()
+  await panel.getByRole("checkbox").check()
+  let writes = 0
+  await shell.page.route("**/api/categorization/rules/update", route => { writes++; return route.abort("failed") })
+  await panel.getByRole("button", { name: "Delete rule", exact: true }).click()
+  await expect(shell.page.getByLabel("Rule deletion status", { exact: true })).toContainText("outcome unknown")
+  await shell.page.getByRole("button", { name: "Check exact deletion operation", exact: true }).click()
+  await expect(shell.page.getByLabel("Rule deletion status", { exact: true })).toContainText("was not saved")
+  await expect(panel.getByRole("button", { name: "Delete rule", exact: true })).toHaveCount(0)
+  expect(await rules(shell)).toHaveLength(1)
+  expect(writes).toBe(1)
+})
+
+test("rule lifecycle: rule/view/page context survives navigation without losing unrelated corrections", async ({ shell }) => {
+  const { add, saved } = await seed(shell, [anchor, "Fictional separate market"])
+  const rule = saved.find(rule => rule.core.includes("northstar"))!
+  await add(Array.from({ length: 23 }, () => anchor))
+  await openRule(shell, rule)
+  await editCategory(shell.page, "Health")
+  const panel = shell.page.getByRole("region", { name: "Category rule transactions and deletion", exact: true })
+  await panel.getByRole("button", { name: "Next evidence page", exact: true }).click()
+  await expect(panel.getByText("Page 2", { exact: true })).toBeVisible()
+  await shell.page.getByRole("link", { name: "Overview", exact: true }).first().click()
+  await shell.page.getByRole("link", { name: "Rules", exact: true }).first().click()
+  await expect(panel.getByText("Page 2", { exact: true })).toBeVisible()
+  await expect(shell.page.getByRole("combobox", { name: "New category", exact: true })).toContainText("Health")
+  expect(await rules(shell)).toHaveLength(2)
+})
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const layout of [{ width: 320, zoom: 1 }, { width: 768, zoom: 1 }, { width: 1440, zoom: 1 }, { width: 768, zoom: 2 }]) {
+    test(`rule lifecycle: keyboard cancellation, targets and reflow ${colorScheme} ${layout.width} zoom ${layout.zoom}`, async ({ shell }, info) => {
+      const { add, saved } = await seed(shell)
+      await add([anchor])
+      await shell.page.setViewportSize({ width: layout.width, height: 1000 })
+      await shell.page.emulateMedia({ colorScheme, reducedMotion: "reduce" })
+      await openRule(shell, saved[0])
+      await shell.page.evaluate(zoom => { document.documentElement.style.zoom = String(zoom) }, layout.zoom)
+      const panel = shell.page.getByRole("region", { name: "Category rule transactions and deletion", exact: true })
+      const preview = panel.getByRole("button", { name: "Preview rule deletion", exact: true })
+      await preview.focus(); await shell.page.keyboard.press("Enter")
+      await expect(panel.getByRole("checkbox")).toBeVisible()
+      await panel.getByRole("checkbox").focus()
+      await shell.page.keyboard.press("Space")
+      await shell.page.keyboard.press("Tab")
+      await expect(panel.getByRole("button", { name: "Delete rule", exact: true })).toBeFocused()
+      await shell.page.keyboard.press("Tab")
+      await shell.page.keyboard.press("Enter")
+      await expect(preview).toBeFocused()
+      expect(await shell.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+      for (const bounds of await panel.locator("button,summary,label").evaluateAll(elements => elements
+        .filter(element => element.getClientRects().length)
+        .map(element => {
+          const rect = element.getBoundingClientRect(), scale = Number(getComputedStyle(document.documentElement).zoom) || 1
+          return { name: element.textContent, height: rect.height / scale, width: rect.width / scale }
+        }))) {
+        expect(bounds.height, `${bounds.name}: target height`).toBeGreaterThanOrEqual(43.5)
+        expect(bounds.width, `${bounds.name}: target width`).toBeGreaterThanOrEqual(43.5)
+      }
+      await panel.getByRole("button", { name: "Matches current scope", exact: true }).click()
+      await expect(panel.getByRole("status")).toContainText("2 transactions")
+      await preview.click()
+      await panel.getByRole("checkbox").check()
+      const contrastPath = info.outputPath("rule-lifecycle-contrast.json")
+      await writeFile(contrastPath, JSON.stringify(await lifecycleContrast(panel), null, 2))
+      await info.attach("Measured rule lifecycle contrast", { path: contrastPath, contentType: "application/json" })
+      const path = info.outputPath(`rules-${colorScheme}-${layout.width}-zoom-${layout.zoom}.png`)
+      await shell.page.screenshot({ path, fullPage: true, animations: "disabled" })
+      await info.attach("Fictional rule lifecycle", { path, contentType: "image/png" })
+    })
+  }
 }
 
 async function editCategory(page: Page, category = "Health") {
@@ -376,6 +536,30 @@ test("cancel discards the preview without persisting any operation", async ({ sh
 
 test.describe("hash-bound fictional prepared rules", () => {
   test.use({ sampleDescriptions: [anchor, branch] })
+
+  test("rule lifecycle: sample inspection and deletion stay isolated from identical ledger rules", async ({ shell }) => {
+    const { saved: [ledgerRule] } = await seed(shell)
+    await categorize(shell, "samples")
+    await approve(shell, [anchor], "samples")
+    const [sampleRule] = await rules(shell, "samples")
+    const before = await transactions(shell)
+    await shell.page.goto(`${shell.productionUrl}/#rules`)
+    await choose(shell.page, "Rule source", "Prepared samples")
+    await ruleButton(shell.page, sampleRule).click()
+    const panel = shell.page.getByRole("region", { name: "Category rule transactions and deletion", exact: true })
+    await expect(panel.getByText(/not imported purchases/)).toBeVisible()
+    await expect(panel.getByText("No recorded current applications for this rule.")).toBeVisible()
+    await panel.getByRole("button", { name: "Matches current scope", exact: true }).click()
+    await expect(panel.getByText(/Sample evidence: sample-/)).toBeVisible()
+    await expect(panel.getByText("Original source row", { exact: true })).toHaveCount(0)
+    await panel.getByRole("button", { name: "Preview rule deletion", exact: true }).click()
+    await panel.getByRole("checkbox").check()
+    await panel.getByRole("button", { name: "Delete rule", exact: true }).click()
+    await expect(shell.page.getByLabel("Rule deletion status", { exact: true })).toContainText("Rule deleted")
+    expect(await rules(shell, "samples")).toHaveLength(0)
+    expect(await rules(shell)).toEqual([ledgerRule])
+    expect(await transactions(shell)).toEqual(before)
+  })
 
   test("search is retained separately for ledger and sample workspaces", async ({ shell }) => {
     await seed(shell)

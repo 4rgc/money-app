@@ -6,9 +6,9 @@ import { ImportsSessionStore } from "../src/features/imports/session-store.ts"
 import type { ApiResult } from "../src/lib/api/transport.ts"
 import type { Account } from "../src/lib/api/accounts.ts"
 
-const first = { id: 1, name: "Fictional checking" }
-const second = { id: 2, name: "Fictional savings" }
-const created = { id: 3, name: "Fictional new" }
+const first = { id: 1, name: "Fictional checking", account_type: "regular" as const }
+const second = { id: 2, name: "Fictional savings", account_type: "regular" as const }
+const created = { id: 3, name: "Fictional new", account_type: "regular" as const }
 type Creation = ReturnType<typeof parseCreation>
 type Receipt = ReturnType<typeof parseCreationReceipt>
 function deferred<T>() {
@@ -29,7 +29,7 @@ function fixture() {
       reads.push(operation_id)
       return { status: "ok", value: { operation_id, account: created } }
     },
-    previewImport: async () => ({ status: "ok" as const, value: { token: "fictional", rows: [], already_imported: false } }),
+    previewImport: async () => ({ status: "ok" as const, value: { token: "fictional", rows: [], already_imported: false, adapter: "generic" as const } }),
     commitImport: async () => ({ status: "ok" as const, value: { imported: 0 } }),
     transactions: async () => ({ status: "ok" as const, value: [] }),
   }
@@ -67,7 +67,7 @@ test("account client binds exact operation/name, uses stable preview IDs and nev
   assert.equal((await client.createAccount(first.name, token)).status, "ok")
   response = { operation_id: "b".repeat(32), account: first }
   assert.equal((await client.accountCreation(token)).status, "failed")
-  response = { token: "preview", rows: [], already_imported: false }
+  response = { token: "preview", rows: [], already_imported: false, adapter: "generic" }
   await client.previewImport("fictional", 1, {})
   assert.deepEqual(calls.at(-1)?.body, { source: "fictional", account_id: 1, mapping: {} })
   const count = calls.length

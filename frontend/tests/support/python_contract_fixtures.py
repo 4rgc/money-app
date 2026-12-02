@@ -14,6 +14,7 @@ from money.categorization_jobs import CategorizationJobs
 from money.ledger import Ledger
 from money.merchant_index import create_index
 from money.merchant_review import MerchantReview
+from money.paypal import HEADERS
 
 
 class FictionalAdapter:
@@ -82,6 +83,26 @@ def main():
         )
         preview = ledger.preview(csv_text, "Fictional account", {})
         ledger.commit(preview["token"], [0, 1])
+        paypal_source = csv_rows([
+            [
+                "02/05/2026", "10:00:00", "PST", "Fictional Fable Cafe",
+                "Express Checkout Payment", "Completed", "CAD", "-12.34",
+                "0", "-12.34", "", "", "", "fictional-paypal-purchase", "",
+            ],
+            [
+                "02/05/2026", "10:00:00", "PST", "Fictional Fable Cafe",
+                "Bank Deposit to PP Account", "Pending", "CAD", "12.34",
+                "0", "12.34", "", "", "", "fictional-paypal-funding", "",
+            ],
+        ])
+        paypal_account = ledger.create_account(
+            "Fictional PayPal", "f" * 32, "paypal"
+        )["account"]
+        paypal_preview = ledger.preview(
+            paypal_source,
+            mapping={"adapter": "paypal", "date_format": "%m/%d/%Y"},
+            account_id=paypal_account["id"],
+        )
         created_merchant = ledger.create_merchant("Fictional Merchant", "CA")
         merchant_rule = ledger.save_merchant_rule(
             scope="exact_description",
@@ -218,6 +239,7 @@ def main():
                 "summary": summary,
                 "update": update,
                 "preview": preview,
+                "paypal_preview": paypal_preview,
                 "commit": {"imported": 2},
                 "user_merchants": [created_merchant],
                 "merchant_rule": merchant_rule,
@@ -252,6 +274,15 @@ def main():
         }
         ledger.db.close()
         print(json.dumps(output, ensure_ascii=False, separators=(",", ":")))
+
+
+def csv_rows(rows):
+    with tempfile.SpooledTemporaryFile(mode="w+", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(HEADERS)
+        writer.writerows(rows)
+        file.seek(0)
+        return file.read()
 
 
 if __name__ == "__main__":

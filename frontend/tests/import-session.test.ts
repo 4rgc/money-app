@@ -7,7 +7,7 @@ import type { ApiResult } from "../src/lib/api/transport.ts"
 
 const source = "Date,Description,Amount\n2026-01-01,Fictional fare,-3.25"
 const row = { source_row: 2, account: "Fictional", date: "2026-01-01", description: "Fictional fare", amount_cents: -325, possible_duplicate: false }
-const preview: Preview = { token: "old-token", already_imported: false, rows: [row, { ...row, source_row: 3 }, { ...row, source_row: 4, possible_duplicate: true }] }
+const preview: Preview = { token: "old-token", already_imported: false, adapter: "generic", rows: [row, { ...row, source_row: 3 }, { ...row, source_row: 4, possible_duplicate: true }] }
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(done => { resolve = done })
@@ -16,9 +16,10 @@ function deferred<T>() {
 function fixture() {
   const calls: { token: string; selected: number[] }[] = []
   const api = {
-    accounts: async () => ({ status: "ok" as const, value: [{ id: 1, name: "Fictional" }, { id: 2, name: "Changed" }] }),
+    accounts: async () => ({ status: "ok" as const, value: [{ id: 1, name: "Fictional", account_type: "regular" as const }, { id: 2, name: "Changed", account_type: "regular" as const }] }),
     createAccount: async () => ({ status: "uncertain" as const, message: "unknown" }),
     accountCreation: async () => ({ status: "failed" as const, message: "offline", retryable: true }),
+    importStatus: async () => ({ status: "failed" as const, message: "offline", retryable: true }),
     previewImport: async (): Promise<ApiResult<Preview>> => ({ status: "ok", value: structuredClone(preview) }),
     transactions: async (): Promise<ApiResult<Transaction[]>> => ({ status: "ok", value: [] }),
     commitImport: async (token: string, selected: number[]): Promise<ApiResult<{ imported: number }>> => {

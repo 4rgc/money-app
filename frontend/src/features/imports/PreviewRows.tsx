@@ -1,9 +1,9 @@
 import { formatCadCents } from "@/lib/money/cad"
 import { ScrollRegion } from "@/components/shared/ScrollRegion"
-import type { Preview } from "./model"
+import type { GenericImportPreview } from "../../lib/api/ledger.ts"
 
 export function PreviewRows({ preview, selected, disabled, toggle }: {
-  preview: Preview; selected: number[]; disabled: boolean; toggle: (index: number) => void
+  preview: GenericImportPreview; selected: number[]; disabled: boolean; toggle: (index: number) => void
 }) {
   return <ScrollRegion label="Preview rows" reserve={80} className="rounded border"><ul aria-label="Preview rows" className="divide-y">
     {preview.rows.map((row, index) => <li key={`${row.source_row}-${index}`} className="min-w-0 p-3">

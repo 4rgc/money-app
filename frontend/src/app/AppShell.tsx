@@ -8,6 +8,10 @@ import {
 } from "@/components/ui/sidebar"
 import { Navigation } from "@/app/Navigation"
 import { routes, type RouteKey } from "@/app/route"
+import { CurrencyMatchStatus } from "@/features/review/matching"
+import { PayPalNotifications } from "@/components/shared/PayPalNotifications"
+import { PayPalReprocessingStatus } from "@/features/review/PayPalReprocessing"
+import { ReconciliationStatus } from "@/features/paypal-reconciliation"
 
 type AppShellProps = {
   route: RouteKey
@@ -40,10 +44,16 @@ export function AppShell({ route, screen: Screen }: AppShellProps) {
             >
               {routes[route].title}
             </h1>
-            <Badge variant="outline" className="block h-auto max-w-full overflow-visible whitespace-normal break-words">Local workspace</Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <PayPalNotifications />
+              <Badge variant="outline" className="block h-auto max-w-full overflow-visible whitespace-normal break-words">Local workspace</Badge>
+            </div>
           </div>
         </header>
         <div className="min-w-0 p-4 md:p-8">
+          <PayPalReprocessingStatus />
+          <ReconciliationStatus />
+          <CurrencyMatchStatus />
           <Screen />
         </div>
       </SidebarInset>

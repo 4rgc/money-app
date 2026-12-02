@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useSyncExternalStore } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -9,6 +9,9 @@ import { RuleInspection } from "./RuleInspection"
 import { RuleSelect } from "./RuleSelect"
 import { useRules } from "./use-rules"
 import { searchRules } from "./search"
+import { TypeRules } from "./TypeRules"
+import { RuleDeletionStatus } from "./RuleDeletionStatus"
+import { ledgerWriteBusy, subscribeLedgerWrite } from "@/lib/state/ledger-write-lock"
 
 export function RulesScreen() {
   const { state, session, workspace } = useRules()
@@ -16,9 +19,20 @@ export function RulesScreen() {
   const visibleRules = workspace ? searchRules(workspace.rules, workspace.search) : []
   const searchInput = useRef<HTMLInputElement>(null)
   const pending = state.write?.status === "pending"
-  const locked = !!state.write
+  const busy = useSyncExternalStore(subscribeLedgerWrite, ledgerWriteBusy)
+  const locked = !!state.write || busy
   const stale = state.stale || state.loading
   const wasPending = useRef(false)
+  useEffect(() => {
+    const updated = (event: Event) => {
+      void session.load().then(() => {
+        if ((event as CustomEvent).detail?.rule_kind === "category")
+          (searchInput.current ?? document.getElementById("category-rules-heading"))?.focus()
+      })
+    }
+    window.addEventListener("rules-lifecycle-updated", updated)
+    return () => window.removeEventListener("rules-lifecycle-updated", updated)
+  }, [session])
   useEffect(() => {
     if (wasPending.current && !pending) {
       const target = document.getElementById(`saved-rule-${workspace?.selected}`) ?? searchInput.current
@@ -29,8 +43,10 @@ export function RulesScreen() {
   return (
     <div className="@container min-w-0 space-y-6">
       <header className="space-y-2">
+        <h2 id="category-rules-heading" tabIndex={-1} className="text-lg font-semibold focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground">Saved category rules</h2>
         <p className="max-w-2xl text-sm text-muted-foreground">Inspect confirmed categorization rules. Change one thing at a time, review its impact, then explicitly apply it. Manual decisions stay protected.</p>
       </header>
+      <RuleDeletionStatus />
       <div className="flex min-w-0 flex-wrap items-end gap-4">
         <RuleSelect label="Rule source" value={state.source} disabled={pending}
           options={[{ value: "ledger", label: "Ledger" }, { value: "samples", label: "Prepared samples" }]}
@@ -101,6 +117,7 @@ export function RulesScreen() {
         {rule && <RuleInspection rule={rule} draft={workspace.drafts[rule.id]} session={session}
           locked={locked} stale={stale} previewing={state.previewing} />}
       </div>}
+      {state.source === "ledger" && <TypeRules search={workspace?.search ?? ""} />}
     </div>
   )
 }

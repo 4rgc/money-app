@@ -47,6 +47,40 @@ class MerchantRulesTests(unittest.TestCase):
         })
         self.assertIsNone(self.ledger.resolve_merchant_rule('One-off #18'))
 
+    def test_separate_merchant_and_category_provenance_survive_restart(self):
+        from money.normalization import NORMALIZATION_VERSION
+
+        merchant = self.ledger.create_merchant('Fictional Provenance Market')
+        self.ledger.save_merchant_rule(
+            scope='exact_description', value='Fictional Market 42',
+            category='Groceries', merchant=merchant)
+        source = 'Date,Description,Amount\n2026-01-01,Fictional Market 42,-12.34\n'
+        preview = self.ledger.preview(source, 'fictional-account', {})
+        self.ledger.commit(preview['token'], [0])
+        saved = dict(self.ledger.db.execute('SELECT * FROM classification_decisions').fetchone())
+        evidence = tuple(self.ledger.db.execute('SELECT source,mapping FROM imports').fetchone())
+        self.ledger.db.close()
+        self.ledger = Ledger(self.path)
+        reopened = dict(self.ledger.db.execute('SELECT * FROM classification_decisions').fetchone())
+        self.assertEqual(reopened, saved)
+        self.assertEqual(reopened['merchant_source'], 'user')
+        self.assertEqual(str(reopened['merchant_id']), str(merchant['id']))
+        self.assertEqual(reopened['merchant_name'], 'Fictional Provenance Market')
+        self.assertEqual(json.loads(reopened['merchant_provenance']), {'source': 'user_rule'})
+        category = json.loads(reopened['category_provenance'])
+        self.assertEqual(category['category'], 'Groceries')
+        self.assertEqual(category['source'], 'user_rule')
+        self.assertNotEqual(reopened['merchant_provenance'], reopened['category_provenance'])
+        self.assertEqual(reopened['normalization_version'], NORMALIZATION_VERSION)
+        self.assertEqual(reopened['rules_version'], 'user-rules-v1')
+        self.assertEqual(reopened['category_set_version'], 'user-defined')
+        self.assertIsNone(reopened['merchant_confidence'])
+        self.assertIsNone(reopened['category_confidence'])
+        self.assertEqual(tuple(self.ledger.db.execute(
+            'SELECT source,mapping FROM imports').fetchone()), evidence)
+        self.assertEqual(evidence[0], source)
+        self.assertEqual(self.ledger.transactions()[0]['amount_cents'], -1234)
+
     def test_import_preserves_nonspending_kind_even_when_rule_matches(self):
         self.ledger.save_merchant_rule(scope='exact_description', value='Internal transfer 5',
                                        category='Home')
@@ -58,7 +92,9 @@ class MerchantRulesTests(unittest.TestCase):
         self.ledger.update(transaction['id'], {
             'kind': 'transfer', 'category': 'Home', 'irregular': False, 'group_name': '',
         })
-        self.assertEqual('transfer', self.ledger.transactions()[0]['kind'])
+        saved = self.ledger.transactions()[0]
+        self.assertEqual(('expense', 'transfer', 'unpaired'),
+                         (saved['kind'], saved['transaction_type'], saved['transfer_status']))
 
     def test_merchant_scope_requires_explicit_remember_and_identity(self):
         merchant = self.ledger.create_merchant('Fictional Market')
@@ -183,6 +219,46 @@ class MerchantRulesTests(unittest.TestCase):
         self.assertEqual('Uncategorized', transaction['category'])
         self.assertEqual('accepted', transaction['classification_status'])
         self.assertEqual(merchant['id'], transaction['merchant_id'])
+        original = tuple(self.ledger.db.execute(
+            'SELECT source,mapping FROM imports').fetchone())
+        amount = transaction['amount_cents']
+        self.ledger.db.close()
+        self.ledger = Ledger(self.path)
+        decision = self.ledger.db.execute(
+            'SELECT * FROM classification_decisions WHERE transaction_id=?',
+            (transaction['id'],)).fetchone()
+        self.assertEqual(decision['merchant_source'], 'user')
+        self.assertEqual(str(decision['merchant_id']), str(merchant['id']))
+        self.assertEqual(json.loads(decision['merchant_provenance']), {'source': 'user_rule'})
+        self.assertIsNone(decision['merchant_confidence'])
+        self.assertIsNone(decision['category_confidence'])
+        self.assertIn(decision['category_provenance'], (None, '', '{}'))
+        self.assertEqual(tuple(self.ledger.db.execute(
+            'SELECT source,mapping FROM imports').fetchone()), original)
+        self.assertEqual(self.ledger.transactions()[0]['amount_cents'], amount)
+
+    def test_always_review_reason_is_separate_from_absent_category_evidence(self):
+        self.ledger.save_merchant_rule(scope='exact_description', value='Fictional review merchant',
+                                       category='', always_review=True)
+        source = 'Date,Description,Amount\n2026-11-01,Fictional review merchant,-1.23\n'
+        preview = self.ledger.preview(source, 'fictional-account', {})
+        self.ledger.commit(preview['token'], [0])
+        transaction = self.ledger.transactions()[0]
+        decision = self.ledger.db.execute('SELECT * FROM classification_decisions').fetchone()
+        self.assertEqual(transaction['classification_reason'], 'always_review')
+        self.assertEqual(transaction['classification_status'], 'review')
+        self.assertEqual(transaction['category'], 'Uncategorized')
+        self.assertIn(decision['category_provenance'], (None, '', '{}'))
+        self.assertEqual(json.loads(decision['merchant_provenance']), {
+            'source': 'user_rule', 'outcome': {
+                'status': 'review', 'reason': 'always_review', 'source': 'user_rule', 'merchant': None}})
+        self.assertIsNone(decision['merchant_confidence'])
+        self.assertIsNone(decision['category_confidence'])
+        self.assertEqual(self.ledger.db.execute('SELECT source FROM imports').fetchone()[0], source)
+        self.assertEqual(transaction['amount_cents'], -123)
+        self.ledger.db.close()
+        self.ledger = Ledger(self.path)
+        self.assertEqual(self.ledger.transactions()[0]['classification_reason'], 'always_review')
 
     def test_scoped_identity_only_mapping_does_not_mask_global_merchant_category(self):
         merchant = self.ledger.create_merchant('Fictional global merchant')

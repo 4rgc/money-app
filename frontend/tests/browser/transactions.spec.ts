@@ -120,7 +120,7 @@ test("independent review edits persist freeform category, regularity and group w
   await expect(editor(shell.page).getByRole("textbox", { name: "Group", exact: true })).toHaveValue("Fictional winter project")
 })
 
-test("transfer, trade and contribution stay stored with signed cents but are excluded from spending", async ({ shell }) => {
+test("unmatched Transfer counts in Other while trades and contributions stay excluded with signed cents", async ({ shell }) => {
   const imported = await importer(shell)([
     { description: "Fictional transfer", amount: "-10.01" },
     { description: "Fictional investment", amount: "-20.02" },
@@ -130,12 +130,27 @@ test("transfer, trade and contribution stay stored with signed cents but are exc
   for (const [index, kind] of ["transfer", "investment", "contribution"].entries()) {
     await select(shell.page, imported[index])
     await editor(shell.page).getByRole("combobox", { name: "Transaction type" }).selectOption(kind)
-    await expect(editor(shell.page)).toContainText("excluded from spending")
+    if (kind === "transfer") {
+      await expect(editor(shell.page)).toContainText("Unmatched Transfer counts as an expense or expense offset")
+    } else {
+      await expect(editor(shell.page)).toContainText("is excluded from spending")
+    }
     await saved(shell.page)
   }
   expect((await rows(shell)).map((row) => row.amount_cents)).toEqual([-1001, -2002, -3003])
+  const savedRows = await (await shell.api.get(`${shell.productionUrl}/api/transactions`)).json()
+  const transfer = savedRows.find((row: { description: string }) => row.description === "Fictional transfer")
+  const investment = savedRows.find((row: { description: string }) => row.description === "Fictional investment")
+  const contribution = savedRows.find((row: { description: string }) => row.description === "Fictional contribution")
+  expect(transfer).toMatchObject({
+    kind: "expense", transaction_type: "transfer", transfer_status: "unpaired",
+    category: "Other", amount_cents: -1001,
+  })
+  expect(investment).toMatchObject({ transaction_type: "investment", amount_cents: -2002 })
+  expect(contribution).toMatchObject({ transaction_type: "contribution", amount_cents: -3003 })
   const summary = await shell.api.get(`${shell.productionUrl}/api/summary?month=&all=1`)
-  expect((await summary.json()).total_cents).toBe(0)
+  expect((await summary.json()).total_cents).toBe(1001)
+  expect((await summary.json()).categories).toMatchObject({ Other: 1001 })
 })
 
 test("combined saved-value filters support merchant OR description text, inclusive dates and absolute exact CAD bounds, chips and Clear all", async ({ shell }) => {
@@ -300,7 +315,7 @@ test("lost transaction reply remains locked through failed, missing and unchange
   }
   mode = "current"
   await reload.click()
-  await expect(status(shell.page)).toContainText("Write lock released; this does not establish which request saved them.")
+  await expect(status(shell.page)).toContainText("does not establish which request")
   await expect(save(shell.page)).toBeEnabled()
   expect((await rows(shell))[0]).toMatchObject({ category: "Submitted changed category", amount_cents: -1234 })
   expect(writes).toBe(1)

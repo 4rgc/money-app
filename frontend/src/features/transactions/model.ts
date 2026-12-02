@@ -3,17 +3,22 @@ import { parseCadCents } from "@/lib/money/cad"
 
 export const kindLabels = {
   unreviewed: "Unreviewed", expense: "Expense", income: "Income",
-  transfer: "Transfer", investment: "Investment trade", contribution: "Contribution",
+  transfer: "Transfer", paypal_transfer: "PayPal transfer",
+  investment: "Investment trade", contribution: "Contribution",
 }
 export const transactionKey = (id: number) => `ledger:${id}`
 export const reviewValues = (row: ReviewFields): ReviewFields => ({
   kind: row.kind, category: row.category, irregular: row.irregular, group_name: row.group_name,
 })
+export const transactionIntentValues = (row: Transaction): ReviewFields => ({
+  ...reviewValues(row),
+  kind: row.transaction_type ?? row.kind,
+})
 export const sameReview = (a: ReviewFields, b: ReviewFields) =>
   a.kind === b.kind && a.category === b.category &&
   a.irregular === b.irregular && a.group_name === b.group_name
 export const isPending = (row: Transaction) => row.kind === "unreviewed" ||
-  (row.kind === "expense" && row.category === "Uncategorized")
+  ((row.transaction_type ?? row.kind) === "expense" && row.kind === "expense" && row.category === "Uncategorized")
 
 export type Filters = {
   search: string; from: string; to: string; minimum: string; maximum: string
@@ -56,7 +61,7 @@ export function filterTransactions(rows: Transaction[], filters: Filters): Trans
       (minimum == null || amount >= minimum) &&
       (maximum == null || amount <= maximum) &&
       (!filters.category || row.category.toLocaleLowerCase().includes(filters.category.trim().toLocaleLowerCase())) &&
-      (!filters.kind || row.kind === filters.kind) &&
+       (!filters.kind || (row.transaction_type ?? row.kind) === filters.kind) &&
       (!filters.account || row.account === filters.account) &&
       (!filters.regularity || row.irregular === (filters.regularity === "irregular")) &&
       (!filters.pending || isPending(row))

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -17,6 +18,10 @@ from money.merchant_review import MerchantReview, ReviewConflict as MerchantRevi
 from money.categorization import CategoryDecisionAdapter
 from money.categorization_jobs import CategorizationJobs
 from money.categorization_jobs import Conflict as CategorizationConflict
+from money.planning import Planning, Conflict as PlanningConflict, unique_json_object
+from money.reporting import Reporting
+from money.recurring import Recurring
+from money.backup import Backups, OwnerLease, MAX_UPLOAD_JSON_BYTES, MAX_PACKAGE_BYTES
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 # Sidebar layout uses React style attributes for measured CSS custom properties;
@@ -36,8 +41,10 @@ def _validate_web_root(web_root):
     return root
 
 
-def handler_for(ledger, origin, merchant_review=None, categorization=None, web_root=None):
+def handler_for(ledger, origin, merchant_review=None, categorization=None, web_root=None, backups=None,
+                rates_provider=None, rates_clock=None):
     web_root = _validate_web_root(web_root) if web_root is not None else None
+    workspace_id = uuid.uuid4().hex
     class Handler(BaseHTTPRequestHandler):
         timeout = 2
 
@@ -76,36 +83,184 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                 return self.send(403, {'error': 'Cross-site access denied.'})
             try:
                 parsed = urlsplit(self.path)
+                request_workspace = self.headers.get('X-Money-Workspace')
+                current_workspace = backups.workspace_id if backups is not None else workspace_id
+                if (parsed.path.startswith('/api/') and parsed.path not in
+                        ('/api/workspace', '/api/restore/status') and request_workspace is not None
+                        and request_workspace != current_workspace):
+                    return self.send(409, {'error': 'Workspace changed after restore. Reload the application.',
+                                           'code': 'workspace_changed'})
+                if backups is not None and backups.frozen and parsed.path not in (
+                        '/api/restore/status', '/api/workspace', '/api/backups/download', '/api/backups/recovery'):
+                    return self.send(423, {'error': 'Restore outcome is unresolved. Check restore status before using the ledger.'})
                 if write:
                     if self.headers.get('Origin') != origin or self.headers.get('Content-Type') != 'application/json':
                         return self.send(403, {'error': 'Same-origin JSON requests required.'})
                     size = int(self.headers.get('Content-Length', '0'))
-                    if not 0 < size <= 12_016_384:
+                    maximum = MAX_UPLOAD_JSON_BYTES if parsed.path == '/api/restore/preview' else 12_016_384
+                    if not 0 < size <= maximum:
                         return self.send(413, {'error': 'Request exceeds size limit.'})
                     raw = self.rfile.read(size)
                     if len(raw) != size:
                         raise ValueError('Incomplete request body.')
-                    data = json.loads(raw.decode('utf-8'))
+                    data = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_json_object)
                     if not isinstance(data, dict):
                         raise ValueError('Expected a JSON object.')
-                    if parsed.path == '/api/preview':
+                    if backups is not None and backups.requires_workspace and request_workspace != current_workspace:
+                        return self.send(409, {'error': 'Reload and identify the current workspace before writing.',
+                                               'code': 'workspace_changed'})
+                    if parsed.path in ('/api/backups', '/api/restore/preview', '/api/restore'):
+                        if backups is None:
+                            return self.send(503, {'error': 'Verified database owner is required for backup and restore.'})
+                        if parsed.query:
+                            raise ValueError('Backup and restore writes do not accept query filters.')
+                        if parsed.path == '/api/backups':
+                            if data:
+                                raise ValueError('Backup creation requires an empty object.')
+                            result = backups.create()
+                        elif parsed.path == '/api/restore/preview':
+                            if set(data) != {'package_base64'}:
+                                raise ValueError('Provide only the backup package upload.')
+                            result = backups.preview(data['package_base64'])
+                        else:
+                            if set(data) != {'preview_token', 'operation_id', 'confirm'}:
+                                raise ValueError('Provide preview token, operation ID and explicit confirmation.')
+                            result = backups.restore(data['preview_token'], data['operation_id'], data['confirm'])
+                    elif parsed.path in ('/api/budgets', '/api/plans/groups', '/api/reimbursements',
+                                        '/api/recurring'):
+                        if parsed.query:
+                            raise ValueError('Planning saves do not accept query filters.')
+                        service = Planning(ledger)
+                        if parsed.path == '/api/budgets':
+                            result = service.save_budget(**data)
+                        elif parsed.path == '/api/plans/groups':
+                            result = service.save_group(**data)
+                        elif parsed.path == '/api/reimbursements':
+                            result = service.save_reimbursement(**data)
+                        else:
+                            result = Recurring(ledger).save(**data)
+                    elif parsed.path in ('/api/paypal/reconciliation/preview', '/api/paypal/reconciliation'):
+                        from money.paypal_reconciliation import PayPalReconciliation
+                        if parsed.query:
+                            raise ValueError('Reconciliation does not accept query filters.')
+                        expected = {'bank_id', 'include_manual', 'remember'}
+                        if not parsed.path.endswith('/preview'):
+                            expected |= {'preview_token', 'operation_id', 'confirm'}
+                        if set(data) != expected:
+                            raise ValueError('Provide only the exact reconciliation fields.')
+                        service = PayPalReconciliation(ledger, current_workspace)
+                        if parsed.path.endswith('/preview'):
+                            try:
+                                result = service.preview(**data)
+                            except PlanningConflict as error:
+                                result = dict(data, blocked=True, reason=str(error),
+                                              workspace_id=current_workspace)
+                        else:
+                            result = service.apply(**data)
+                    elif parsed.path == '/api/paypal/native-purchases/category':
+                        from money.paypal_native_review import NativeReview
+                        if parsed.query:
+                            raise ValueError('Native purchase review does not accept query filters.')
+                        if set(data) != {'group_id', 'event_key', 'expected_review_version', 'category',
+                                         'irregular', 'group_name', 'operation_id'}:
+                            raise ValueError('Provide only the exact native purchase category fields.')
+                        result = NativeReview(ledger, current_workspace).save_category(**data)
+                    elif parsed.path in ('/api/paypal/currency-match/preview', '/api/paypal/currency-match'):
+                        from money.currency_matching import CurrencyMatching
+                        if parsed.query:
+                            raise ValueError('Currency matching does not accept query filters.')
+                        expected = {'group_id', 'event_key', 'source_id', 'transaction_id', 'include_protected'}
+                        if not parsed.path.endswith('/preview'):
+                            expected |= {'preview_token', 'operation_id', 'confirm'}
+                        if set(data) != expected:
+                            raise ValueError('Provide only the exact currency matching fields.')
+                        service = CurrencyMatching(ledger, current_workspace)
+                        if parsed.path.endswith('/preview'):
+                            try:
+                                result = service.preview(**data)
+                            except PlanningConflict as error:
+                                result = dict(data, blocked=True, reason=str(error),
+                                              workspace_id=current_workspace)
+                        else:
+                            result = service.apply(**data)
+                    elif parsed.path in ('/api/paypal/reprocess/preview', '/api/paypal/reprocess'):
+                        from money.paypal_reprocessing import PayPalReprocessing
+                        if parsed.query:
+                            raise ValueError('PayPal reprocessing does not accept query filters.')
+                        service = PayPalReprocessing(ledger, current_workspace)
+                        if parsed.path.endswith('/preview'):
+                            if set(data) != {'group_ids'}:
+                                raise ValueError('Provide only the selected PayPal group IDs.')
+                            result = service.preview(data['group_ids'])
+                        else:
+                            if set(data) != {'group_ids', 'interpretation_version', 'preview_token',
+                                             'operation_id', 'confirm'}:
+                                raise ValueError('Provide the exact PayPal reprocessing confirmation fields.')
+                            result = service.apply(**data)
+                    elif parsed.path in ('/api/currency/source/preview', '/api/currency/source'):
+                        from money.native_imports import CurrencyCorrections
+                        if parsed.query:
+                            raise ValueError('Currency correction does not accept query filters.')
+                        expected = {'transaction_id', 'currency', 'include_manual'}
+                        if not parsed.path.endswith('/preview'):
+                            expected |= {'preview_token', 'operation_id', 'confirm'}
+                        if set(data) != expected:
+                            raise ValueError('Provide only the exact source-currency correction fields.')
+                        service = CurrencyCorrections(ledger, current_workspace)
+                        result = (service.preview(**data) if parsed.path.endswith('/preview')
+                                  else service.apply(**data))
+                    elif parsed.path == '/api/preview':
                         if 'account_id' in data and data['account_id'] is None:
                             raise ValueError('Account ID must be a positive safe integer.')
                         if 'account_id' in data and 'account' in data and data['account'] is None:
                             raise ValueError('Account ID and name do not match.')
                         result = ledger.preview(data['source'], data.get('account'), data['mapping'],
                                                 account_id=data.get('account_id'))
+                    elif parsed.path == '/api/exchange-rates/refresh':
+                        if parsed.query or data:
+                            raise ValueError('Rate refresh takes no query or request data.')
+                        # The only request that reaches the public network; it carries no ledger data.
+                        from money.exchange_rates import ExchangeRates
+                        result = ExchangeRates(ledger.db, provider=rates_provider, clock=rates_clock).refresh()
+                    elif parsed.path == '/api/accounts/conversion-rules':
+                        from money.conversion_rules import save_rule
+                        if parsed.query:
+                            raise ValueError('Conversion rule saves do not accept query filters.')
+                        result = save_rule(ledger, **data)
                     elif parsed.path == '/api/accounts':
-                        if parsed.query or set(data) != {'name', 'operation_id'}:
-                            raise ValueError('Provide only account name and operation ID.')
-                        result = ledger.create_account(data['name'], data['operation_id'])
+                        if (parsed.query or set(data) - {'name', 'operation_id', 'account_type'}
+                                or not {'name', 'operation_id'}.issubset(data)):
+                            raise ValueError('Provide account name, operation ID and optional type.')
+                        result = ledger.create_account(data['name'], data['operation_id'],
+                                                       data.get('account_type', 'regular'))
                     elif parsed.path == '/api/commit':
                         result = ledger.commit(data['token'], data['selected'])
                     elif parsed.path == '/api/update':
                         expected = data['expected']
                         if not isinstance(expected, dict):
                             raise ValueError('Provide the original review fields.')
-                        result = ledger.update(data['id'], data['changes'], expected=expected)
+                        result = ledger.update(data['id'], data['changes'], expected=expected,
+                            expected_review_version=data.get('expected_review_version'))
+                    elif parsed.path in ('/api/transaction-type-rules/preview',
+                                         '/api/transaction-type-rules/update'):
+                        if categorization is None:
+                            return self.send(503, {'error': 'Transaction type rules are unavailable.'})
+                        if parsed.query:
+                            raise ValueError('Transaction type rules are unavailable.')
+                        update = parsed.path.endswith('/update')
+                        allowed = {'rule_id', 'revision', 'action'}
+                        if data.get('action') == 'update_type':
+                            allowed.add('kind')
+                        if update:
+                            allowed.add('preview_token')
+                            if data.get('action') == 'delete':
+                                allowed.add('operation_id')
+                        if set(data) != allowed:
+                            raise ValueError('Provide only the transaction type rule correction fields.')
+                        if update:
+                            result = categorization.update_transaction_type_rule(**data)
+                        else:
+                            result = categorization.preview_transaction_type_rule(**data)
                     elif parsed.path == '/api/merchant-rules':
                         result = ledger.save_merchant_rule(**data)
                     elif parsed.path == '/api/merchants':
@@ -161,18 +316,200 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                     else:
                         return self.send(404, {'error': 'Not found.'})
                     return self.send(200, result)
+                if parsed.path == '/api/workspace':
+                    _query(parsed.query, set())
+                    return self.send(200, {'workspace_id': backups.workspace_id if backups else workspace_id,
+                        'restore_frozen': backups.frozen if backups else False,
+                        'max_backup_package_bytes': MAX_PACKAGE_BYTES})
+                if parsed.path in ('/api/backups/download', '/api/backups/recovery', '/api/restore/status'):
+                    if backups is None:
+                        return self.send(503, {'error': 'Verified database owner is required for backup and restore.'})
+                    if parsed.path == '/api/backups/download':
+                        query = _query(parsed.query, {'token'}, {'token'})
+                        return self.send(200, backups.download(query['token']), 'application/octet-stream',
+                            {'Content-Disposition': 'attachment; filename="money-backup.money-backup"'})
+                    if parsed.path == '/api/backups/recovery':
+                        query = _query(parsed.query, {'operation_id'}, {'operation_id'})
+                        return self.send(200, backups.recovery_download(query['operation_id']), 'application/octet-stream',
+                            {'Content-Disposition': 'attachment; filename="money-recovery.money-backup"'})
+                    query = _query(parsed.query, {'operation_id'}, {'operation_id'})
+                    return self.send(200, backups.status(query['operation_id']))
+                if parsed.path in ('/api/dashboard', '/api/dashboard/transactions'):
+                    query = _query(parsed.query, {'month', 'all', 'basis'} if
+                        parsed.path == '/api/dashboard' else {'month', 'basis', 'regularity',
+                            'category', 'merchant', 'offset', 'limit', 'snapshot_id'}, {'month'})
+                    service = Reporting(ledger, backups.workspace_id if backups else workspace_id)
+                    if parsed.path == '/api/dashboard':
+                        flag = query.get('all', '0')
+                        if flag not in ('0', '1'):
+                            raise ValueError('All flag must be 0 or 1.')
+                        result = service.dashboard(query['month'], flag == '1', query.get('basis', 'actual'))
+                    else:
+                        result = service.transactions(query['month'], basis=query.get('basis', 'actual'),
+                            regularity=query.get('regularity', 'regular'), category=query.get('category'),
+                            merchant=query.get('merchant'),
+                            offset=_bounded_int(query.get('offset', '0'), 'offset', 0, 1_000_000),
+                            limit=_bounded_int(query.get('limit', '20'), 'limit', 1, 100),
+                            snapshot_id=query.get('snapshot_id'))
+                    return self.send(200, result)
+                if parsed.path in ('/api/budgets', '/api/planning/operations', '/api/recurring',
+                                   '/api/plans/groups', '/api/reimbursements'):
+                    service = Planning(ledger)
+                    if parsed.path in ('/api/budgets', '/api/recurring'):
+                        query = _query(parsed.query, {'month', 'horizon', 'horizon_months', 'from_date',
+                            'upcoming_offset', 'upcoming_limit', 'entity_offset', 'entity_limit',
+                            'candidate_offset', 'candidate_limit'} if parsed.path == '/api/recurring'
+                                       else {'month', 'basis'}, {'month'})
+                        result = ((Reporting(ledger, backups.workspace_id if backups else workspace_id).budget_comparison(
+                                      query['month'], query['basis']) if 'basis' in query else service.budget(query['month']))
+                                  if parsed.path == '/api/budgets'
+                                  else _recurring_read(ledger, query))
+                    elif parsed.path == '/api/planning/operations':
+                        query = _query(parsed.query, {'operation_id'}, {'operation_id'})
+                        result = service.operation(query['operation_id'])
+                    elif parsed.path == '/api/plans/groups':
+                        _query(parsed.query, set())
+                        result = service.groups()
+                    else:
+                        query = _query(parsed.query, {'incoming_transaction_id', 'offset', 'limit'})
+                        incoming = query.get('incoming_transaction_id')
+                        result = service.reimbursements(_bounded_int(incoming, 'Incoming transaction ID',
+                            1, 2**53 - 1) if incoming is not None else None,
+                            offset=_bounded_int(query.get('offset', '0'), 'offset', 0, 1_000_000),
+                            limit=_bounded_int(query.get('limit', '100'), 'limit', 1, 100))
+                    return self.send(200, result)
+                if parsed.path == '/api/paypal/reconciliation/operations':
+                    query = _query(parsed.query, {'operation_id'}, {'operation_id'})
+                    return self.send(200, dict(Planning(ledger).operation(query['operation_id']),
+                                               workspace_id=current_workspace))
+                if parsed.path == '/api/paypal/reconciliation':
+                    from money.paypal_reconciliation import PayPalReconciliation
+                    query = _query(parsed.query, {'offset', 'limit', 'snapshot_id'})
+                    return self.send(200, PayPalReconciliation(ledger, current_workspace).inventory(
+                        offset=_bounded_int(query.get('offset', '0'), 'Offset', 0, 1_000_000),
+                        limit=_bounded_int(query.get('limit', '20'), 'Limit', 1, 100),
+                        snapshot_id=query.get('snapshot_id')))
+                if parsed.path == '/api/paypal/native-purchases/operations':
+                    from money.paypal_native_review import NativeReview
+                    query = _query(parsed.query, {'operation_id'}, {'operation_id'})
+                    return self.send(200, NativeReview(ledger, current_workspace).operation(
+                        query['operation_id']))
+                if parsed.path == '/api/paypal/native-purchases':
+                    from money.paypal_native_review import native_purchases
+                    query = _query(parsed.query, {'state', 'offset', 'limit'})
+                    return self.send(200, dict(native_purchases(
+                        ledger.db, state=query.get('state', 'all'),
+                        offset=_bounded_int(query.get('offset', '0'), 'Offset', 0, 1_000_000),
+                        limit=_bounded_int(query.get('limit', '20'), 'Limit', 1, 100)),
+                        workspace_id=current_workspace))
+                if parsed.path == '/api/paypal/currency-match/operations':
+                    from money.currency_matching import CurrencyMatching
+                    query = _query(parsed.query, {'operation_id'}, {'operation_id'})
+                    return self.send(200, CurrencyMatching(ledger, current_workspace).operation(
+                        query['operation_id']))
+                if parsed.path == '/api/paypal/currency-candidates':
+                    from money.currency_candidates import candidates
+                    query = _query(parsed.query, {'group_id', 'event_key', 'offset', 'limit', 'snapshot_id'},
+                                   {'group_id', 'event_key'})
+                    return self.send(200, candidates(
+                        ledger.db, query['group_id'], query['event_key'],
+                        offset=_bounded_int(query.get('offset', '0'), 'Offset', 0, 1_000_000),
+                        limit=_bounded_int(query.get('limit', '20'), 'Limit', 1, 100),
+                        snapshot_id=query.get('snapshot_id')))
+                if parsed.path == '/api/exchange-rates/status':
+                    from money.exchange_rates import ExchangeRates
+                    _query(parsed.query, set())
+                    return self.send(200, ExchangeRates(ledger.db).status())
+                if parsed.path == '/api/accounts/conversion-rules':
+                    from money.conversion_rules import read_rules
+                    query = _query(parsed.query, {'account_id', 'include_history'}, {'account_id'})
+                    if query.get('include_history', '0') not in ('0', '1'):
+                        raise ValueError('Include history must be 0 or 1.')
+                    return self.send(200, read_rules(
+                        ledger.db, _bounded_int(query['account_id'], 'Account ID', 1, 2**53 - 1),
+                        include_history=query.get('include_history', '0') == '1'))
+                if parsed.path == '/api/accounts/expected-charge':
+                    from money.conversion_rules import expected_charge
+                    query = _query(parsed.query, {'account_id', 'date', 'currency', 'amount_minor',
+                                                  'precision'},
+                                   {'account_id', 'date', 'currency', 'amount_minor'})
+                    amount = query['amount_minor']
+                    magnitude = _bounded_int(amount.removeprefix('-'), 'Amount', 1, 2**53 - 1)
+                    precision = query.get('precision')
+                    return self.send(200, expected_charge(
+                        ledger.db, _bounded_int(query['account_id'], 'Account ID', 1, 2**53 - 1),
+                        query['date'], query['currency'], -magnitude if amount.startswith('-') else magnitude,
+                        precision=_bounded_int(precision, 'Precision', 0, 2) if precision is not None else None))
                 if parsed.path == '/api/accounts':
                     if parsed.query:
                         raise ValueError('Account listing does not accept filters.')
                     return self.send(200, ledger.accounts())
+                if parsed.path in ('/api/categorization/rules/transactions',
+                                   '/api/transaction-type-rules/transactions'):
+                    if categorization is None:
+                        return self.send(503, {'error': 'Rule inspection is unavailable.'})
+                    query = _query(parsed.query,
+                        {'rule_id', 'revision', 'source', 'view', 'offset', 'limit', 'snapshot_id'},
+                        {'rule_id', 'revision'})
+                    return self.send(200, categorization.rule_transactions(
+                        'category' if parsed.path.startswith('/api/categorization/') else 'type',
+                        _bounded_int(query['rule_id'], 'Rule ID', 1, 2**53 - 1),
+                        _bounded_int(query['revision'], 'Rule revision', 1, 2**53 - 1),
+                        source=_categorization_source(query.get('source', 'ledger')),
+                        view=query.get('view', 'applied'),
+                        offset=_bounded_int(query.get('offset', '0'), 'offset', 0, 1_000_000),
+                        limit=_bounded_int(query.get('limit', '20'), 'limit', 1, 100),
+                        snapshot_id=query.get('snapshot_id')))
+                if parsed.path == '/api/transaction-type-rules':
+                    if categorization is None:
+                        return self.send(503, {'error': 'Transaction type rules are unavailable.'})
+                    query = _query(parsed.query, {'include_deleted'})
+                    if query.get('include_deleted', '0') not in ('0', '1'):
+                        raise ValueError('Include deleted must be 0 or 1.')
+                    return self.send(200, categorization.transaction_type_rules(
+                        include_deleted=query.get('include_deleted', '0') == '1'))
+                if parsed.path == '/api/transfers':
+                    if parsed.query:
+                        raise ValueError('Transfer review does not accept filters.')
+                    return self.send(200, ledger.review_transfers())
                 if parsed.path == '/api/accounts/creation':
                     query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True,
                                      errors='strict', max_num_fields=1)
                     if set(query) != {'operation_id'} or len(query['operation_id']) != 1:
                         raise ValueError('Provide one account operation ID.')
                     return self.send(200, ledger.account_creation(query['operation_id'][0]))
+                if parsed.path == '/api/imports/status':
+                    query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True,
+                                     errors='strict', max_num_fields=2)
+                    if (set(query) != {'account_id', 'digest'}
+                            or any(len(values) != 1 for values in query.values())):
+                        raise ValueError('Provide one account ID and import digest.')
+                    account_id = _bounded_int(query['account_id'][0], 'account_id', 1, 2**53 - 1)
+                    return self.send(200, ledger.import_status(account_id, query['digest'][0]))
+                if parsed.path == '/api/paypal/problems':
+                    if parsed.query:
+                        raise ValueError('PayPal problems does not accept filters.')
+                    return self.send(200, ledger.paypal_problems())
+                if parsed.path == '/api/paypal/groups':
+                    query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True,
+                                     errors='strict', max_num_fields=1)
+                    if set(query) != {'id'} or len(query['id']) != 1:
+                        raise ValueError('Provide one PayPal group ID.')
+                    try:
+                        return self.send(200, ledger.paypal_group(query['id'][0]))
+                    except LookupError:
+                        return self.send(404, {'error': 'PayPal group not found.'})
                 if parsed.path == '/api/transactions':
                     return self.send(200, ledger.transactions())
+                if parsed.path == '/api/imports/source':
+                    query = _query(parsed.query, {'import_id', 'source_row'}, {'import_id', 'source_row'})
+                    numbers = []
+                    for name in ('import_id', 'source_row'):
+                        text = query[name]
+                        if not text.isascii() or not text.isdecimal() or len(text) > 16:
+                            raise ValueError('Provide a positive safe import ID and source row.')
+                        numbers.append(int(text))
+                    return self.send(200, ledger.import_source(*numbers))
                 if parsed.path == '/api/transactions/source':
                     try:
                         query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True,
@@ -231,12 +568,12 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                             offset=_bounded_int(query.get('offset', ['0'])[0], 'offset', 0, 1_000_000),
                             limit=_bounded_int(query.get('limit', ['20'])[0], 'limit', 1, 100)))
                     if parsed.path == '/api/categorization/rules':
-                        query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True,
-                                         errors='strict', max_num_fields=1)
-                        if set(query) - {'source'} or any(len(values) != 1 for values in query.values()):
-                            raise ValueError('Use the categorization rule source at most once.')
-                        source = _categorization_source(query.get('source', ['ledger'])[0])
-                        return self.send(200, categorization.rules(source=source))
+                        query = _query(parsed.query, {'source', 'include_deleted'})
+                        if query.get('include_deleted', '0') not in ('0', '1'):
+                            raise ValueError('Include deleted must be 0 or 1.')
+                        source = _categorization_source(query.get('source', 'ledger'))
+                        return self.send(200, categorization.rules(source=source,
+                            include_deleted=query.get('include_deleted', '0') == '1'))
                     return self.send(404, {'error': 'Not found.'})
                 if parsed.path.startswith('/api/merchant-review'):
                     if merchant_review is None:
@@ -317,6 +654,8 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                 self.send(503, {'error': 'Original source evidence is unavailable.'})
             except ReviewConflict as e:
                 self.send(409, {'error': str(e)})
+            except PlanningConflict as e:
+                self.send(409, {'error': str(e)})
             except AccountConflict as e:
                 self.send(409, {'error': str(e)})
             except MerchantReviewConflict as e:
@@ -330,7 +669,11 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                 } else 400
                 self.send(status, {'error': str(e)})
             except Exception:
-                self.send(500, {'error': 'Operation failed; no details logged. Restart and retry.'})
+                if backups is not None and parsed.path == '/api/restore':
+                    self.send(500, {'error': 'Restore did not finish normally. Check the exact operation status; do not resubmit.',
+                                    'code': 'restore_status_required'})
+                else:
+                    self.send(500, {'error': 'Operation failed; no details logged. Restart and retry.'})
 
         def do_GET(self):
             self.dispatch()
@@ -379,8 +722,31 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
     return Handler
 
 
+def _query(raw, allowed, required=frozenset()):
+    values = parse_qs(raw, keep_blank_values=True, strict_parsing=True,
+                      errors='strict', max_num_fields=max(1, len(allowed)))
+    if set(values) - allowed or not required <= set(values) or any(
+            len(items) != 1 for items in values.values()):
+        raise ValueError('Provide each supported query filter exactly once when required.')
+    return {key: items[0] for key, items in values.items()}
+
+
+def _recurring_read(ledger, query):
+    if 'horizon' in query and 'horizon_months' in query:
+        raise ValueError('Provide horizon_months once, not both horizon aliases.')
+    return Recurring(ledger).read(query['month'],
+        horizon=_bounded_int(query.get('horizon_months', query.get('horizon', '1')), 'horizon_months', 1, 24),
+        from_date=query.get('from_date'),
+        upcoming_offset=_bounded_int(query.get('upcoming_offset', '0'), 'upcoming_offset', 0, 1_000_000),
+        upcoming_limit=_bounded_int(query.get('upcoming_limit', '100'), 'upcoming_limit', 1, 100),
+        entity_offset=_bounded_int(query.get('entity_offset', '0'), 'entity_offset', 0, 1_000_000),
+        entity_limit=_bounded_int(query.get('entity_limit', '100'), 'entity_limit', 1, 100),
+        candidate_offset=_bounded_int(query.get('candidate_offset', '0'), 'candidate_offset', 0, 1_000_000),
+        candidate_limit=_bounded_int(query.get('candidate_limit', '100'), 'candidate_limit', 1, 100))
+
+
 def _bounded_int(value, name, minimum, maximum):
-    if not value.isascii() or not value.isdecimal() or len(value) > 10:
+    if not value.isascii() or not value.isdecimal() or len(value) > max(10, len(str(maximum))):
         raise ValueError(f'{name} must be an integer from {minimum} to {maximum}.')
     result = int(value)
     if not minimum <= result <= maximum:
@@ -448,8 +814,10 @@ def _validate_category_rule_change(data, *, update):
     if not required.issubset(data):
         raise ValueError('Categorization rule change is missing required fields.')
     action = data['action']
-    if action not in ('update_category', 'disable', 'exclude_alias', 'update_scope'):
+    if action not in ('update_category', 'disable', 'delete', 'exclude_alias', 'update_scope'):
         raise ValueError('Invalid categorization rule action.')
+    if update and action == 'delete':
+        required.add('operation_id')
     allowed = required | ({'category'} if action == 'update_category' else
                           {'match_scope'} if action == 'update_scope' else
                           {'alias_id'} if action == 'exclude_alias' else set())
@@ -477,6 +845,9 @@ def _validate_category_rule_change(data, *, update):
         if not isinstance(token, str) or not token or len(token) > 200:
             raise ValueError('Rule preview token must be text up to 200 characters.')
         request['preview_token'] = token
+        if action == 'delete':
+            from money.planning import operation_id
+            request['operation_id'] = operation_id(data['operation_id'])
     return request
 
 
@@ -516,10 +887,14 @@ def main():
     except OSError as error:
         parser.exit(1, f'Cannot open the local listener: {error.strerror}\n')
     with server:
+        lease = None
         try:
             args.db.parent.mkdir(parents=True, exist_ok=True)
+            lease = OwnerLease(args.db)
             ledger = Ledger(args.db, merchant_index_path=args.merchant_index)
-        except (OSError, sqlite3.Error):
+        except (OSError, ValueError, sqlite3.Error):
+            if lease is not None:
+                lease.close()
             parser.exit(1, 'Cannot open the budget database. Check its path and permissions.\n')
         origin = f'http://127.0.0.1:{server.server_port}'
         merchant_review = None
@@ -534,7 +909,8 @@ def main():
         categorization = CategorizationJobs(ledger_path=args.db, adapter=adapter,
                                             sample_labels_path=args.categorization_samples,
                                             merchant_index_path=args.merchant_index)
-        server.RequestHandlerClass = handler_for(ledger, origin, merchant_review, categorization, web_root)
+        backups = Backups(ledger, lease, categorization)
+        server.RequestHandlerClass = handler_for(ledger, origin, merchant_review, categorization, web_root, backups)
         print(f'Money app: {origin} — local only. Ctrl+C to stop.', flush=True)
         try:
             server.serve_forever()
@@ -545,6 +921,8 @@ def main():
             categorization.close()
             if merchant_review:
                 merchant_review.close()
+            backups.close()
+            lease.close()
 
 
 if __name__ == '__main__':

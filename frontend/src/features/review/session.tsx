@@ -10,8 +10,9 @@ import {
 import type { CategorizationGroup } from "@/lib/api/categorization"
 import { preserveNewerChoices, removeSubmittedGeneration } from "./session-state"
 import { ReviewPurchaseStore } from "./purchase-store"
+import { acquireLedgerWrite, releaseLedgerWrite } from "@/lib/state/ledger-write-lock"
 
-type Edit = { category: string; kind: string; revision: number; generation: number }
+type Edit = { category: string; kind: string; revision: number; generation: number; categoryExplicit?: boolean }
 type Selection = Record<string, { revision: number; generation: number }>
 export type ApprovalOperation = {
   source: "ledger" | "samples"
@@ -114,12 +115,15 @@ export function ReviewSessionProvider({ children }: { children: ReactNode }) {
   }, [])
   const startOperation = useCallback((scope: string, snapshot: ApprovalOperation) => {
     if (operationLocks.has(scope) || operations[scope]) return false
+    const ledgerKey = `review:${scope}`
+    if (scope === "ledger" && !acquireLedgerWrite(ledgerKey)) return false
     operationLocks.add(scope)
     setOperations((previous) => ({ ...previous, [scope]: { status: "pending", snapshot } }))
     return true
   }, [operationLocks, operations])
   const finishOperation = useCallback((scope: string) => {
     operationLocks.delete(scope)
+    if (scope === "ledger") releaseLedgerWrite(`review:${scope}`)
     setOperations((previous) => {
       const next = { ...previous }
       delete next[scope]

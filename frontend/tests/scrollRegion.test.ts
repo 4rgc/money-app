@@ -5,20 +5,48 @@ import {
   updateScrollRegionStyles,
 } from "../src/components/shared/scrollRegion.ts"
 
-test("bounds a region to the visible space below it, less its reserve", () => {
+test("uses all available space below an on-screen region at ordinary viewport heights", () => {
   assert.equal(getScrollRegionMaxHeight({
     top: 180,
     viewportHeight: 800,
     reserve: 80,
-  }), 440)
+  }), 540)
+  assert.equal(getScrollRegionMaxHeight({
+    top: 180,
+    viewportHeight: 900,
+    reserve: 80,
+  }), 640)
+  assert.equal(getScrollRegionMaxHeight({
+    top: 180,
+    viewportHeight: 1080,
+    reserve: 80,
+  }), 820)
   assert.equal(getScrollRegionMaxHeight({
     top: 600,
     viewportHeight: 800,
     reserve: 80,
   }), 120)
+  assert.equal(getScrollRegionMaxHeight({
+    top: 0,
+    viewportHeight: 60,
+    reserve: 0,
+  }), 60)
 })
 
-test("uses a small usable minimum when the top is below the viewport, within the viewport cap", () => {
+test("uses the remaining tall-screen space instead of the short-screen fallback cap", () => {
+  assert.equal(getScrollRegionMaxHeight({
+    top: 180,
+    viewportHeight: 1200,
+    reserve: 80,
+  }), 940)
+  assert.equal(getScrollRegionMaxHeight({
+    top: 180,
+    viewportHeight: 1600,
+    reserve: 80,
+  }), 1340)
+})
+
+test("uses a small capped fallback when a region is fully offscreen", () => {
   assert.equal(getScrollRegionMaxHeight({
     top: 900,
     viewportHeight: 800,
@@ -37,7 +65,7 @@ test("uses the reduced visual viewport and handles an unavailable viewport", () 
     viewportHeight: 400,
     visualOffsetTop: 50,
     reserve: 80,
-  }), 220)
+  }), 270)
   assert.equal(getScrollRegionMaxHeight({
     top: 0,
     viewportHeight: 0,
@@ -66,7 +94,7 @@ test("keeps max height in logical CSS pixels when root zoom is 200 percent", () 
     viewportHeight: 800,
     reserve: 80,
     zoom: 2,
-  }), 220)
+  }), 270)
   assert.equal(getScrollRegionMaxHeight({
     top: 1000,
     viewportHeight: 800,

@@ -11,10 +11,11 @@ import uuid
 from pathlib import Path
 from money.tabular import read_statement
 
-from money import categorization, merchant_rules, merchant_matching
+from money import categorization, merchant_rules, merchant_matching, transfers
 from money.schema import migrate
 
-KINDS = ('expense', 'income', 'transfer', 'investment', 'contribution', 'unreviewed')
+KINDS = ('expense', 'income', 'transfer', 'paypal_transfer', 'investment',
+         'contribution', 'unreviewed')
 _PROTOCOL_ERRORS = {
     'invalid_type_decision', 'invalid_category_decision',
     'invalid_category_probabilities',
@@ -48,7 +49,7 @@ def _ready(source, decision, baseline):
     kind = decision.get('proposed_kind')
     if source == 'samples':
         return category in categorization.CATEGORIES
-    if kind not in ('expense', 'income', 'transfer', 'investment', 'contribution'):
+    if kind not in ('expense', 'income', 'transfer', 'paypal_transfer', 'investment', 'contribution'):
         return False
     return kind != 'expense' or category in categorization.CATEGORIES
 
@@ -65,6 +66,8 @@ class CategorizationJobs:
         self._thread = None
         self._active_job_id = None
         self._stop = threading.Event()
+        self._maintenance = False
+        self._type_rule_previews = {}
         with self._db() as db:
             migrate(db)
             for row in db.execute("SELECT id,error FROM categorization_jobs WHERE status='running'").fetchall():
@@ -84,7 +87,10 @@ class CategorizationJobs:
             return True
 
     @contextmanager
-    def _db(self):
+    def _db(self, connection=None):
+        if connection is not None:
+            yield connection
+            return
         db = self._connect()
         try:
             yield db
@@ -156,6 +162,28 @@ class CategorizationJobs:
                                if active else None),
                 'versions': categorization.versions()}
 
+    def quiesce(self, timeout=2.0):
+        """Block new jobs and report whether the old worker actually exited."""
+        with self._lock:
+            self._maintenance = True
+            self._stop.set()
+            thread = self._thread
+        if thread and thread.is_alive():
+            thread.join(timeout=timeout)
+        return thread is None or not thread.is_alive()
+
+    def end_maintenance(self, restored=False):
+        with self._lock:
+            if restored and self._thread and self._thread.is_alive():
+                raise RuntimeError('Cannot reopen categorization while its worker is alive.')
+            if restored:
+                self._active_job_id = None
+                self._thread = None
+                self._type_rule_previews.clear()
+                with self._db() as db:
+                    db.execute("UPDATE categorization_jobs SET status='stopped',error='' WHERE status='running'")
+            self._maintenance = False
+
     def _samples(self):
         if not self.sample_labels_path:
             return None
@@ -197,10 +225,18 @@ class CategorizationJobs:
         if source == 'samples' and self._samples() is None:
             raise ValueError('Prepared sample labels are unavailable.')
         with self._lock:
+            if self._maintenance:
+                raise ValueError('Categorization is paused for database maintenance.')
             if self._thread and self._thread.is_alive():
                 raise ValueError('A categorization job is already running.')
             self._stop.clear()
             ident = uuid.uuid4().hex
+            if source == 'ledger':
+                with self._db() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    self._apply_confirmed_type_rules(db)
+                    from money.paypal_native_review import apply_confirmed_rules
+                    apply_confirmed_rules(db)
             items = self._ledger_items(limit) if source == 'ledger' else self._sample_items(limit)
             with self._db() as db:
                 db.execute('BEGIN IMMEDIATE')
@@ -220,16 +256,21 @@ class CategorizationJobs:
     def _ledger_items(self, limit):
         with self._db() as db:
             rows = db.execute('''SELECT t.*,coalesce(d.manual_override,0) manual_override,
-                i.mapping,i.source FROM transactions t JOIN imports i ON i.id=t.import_id
+                i.mapping,i.source,a.account_type FROM transactions t JOIN imports i ON i.id=t.import_id
+                JOIN accounts a ON a.id=t.account_id
                 LEFT JOIN classification_decisions d ON d.transaction_id=t.id
                 WHERE coalesce(d.manual_override,0)=0 AND t.category='Uncategorized'
+                  AND (t.type_rule_id IS NULL OR t.kind='expense')
+                  AND NOT EXISTS (SELECT 1 FROM transfer_pairs p
+                    WHERE p.debit_transaction_id=t.id OR p.credit_transaction_id=t.id)
                 ORDER BY t.id LIMIT ?''',(limit,)).fetchall()
         output = [dict(r) for r in rows]
         by_import = {}
         for row in output:
             if row['import_id'] not in by_import:
                 mapping = json.loads(row['mapping'])
-                required = {mapping['date'], mapping['description'], mapping['amount']}
+                columns = self._source_columns(mapping)
+                required = {columns['date'], columns['description'], columns['amount']}
                 headers, source_rows = read_statement(row['source'].removeprefix('\ufeff'), required)
                 by_import[row['import_id']] = {
                     source_row: dict(zip(headers, values)) for source_row, values in source_rows
@@ -237,6 +278,13 @@ class CategorizationJobs:
             raw = by_import[row['import_id']].get(row['source_row'], {})
             row.update(merchant_matching.ledger_context(raw))
         return output
+
+    @staticmethod
+    def _source_columns(mapping):
+        """Return canonical source columns without rewriting retained import mappings."""
+        if mapping.get('adapter') == 'paypal':
+            return {'date': 'Date', 'description': 'Name', 'amount': 'Total'}
+        return {key: mapping[key] for key in ('date', 'description', 'amount')}
 
     def _sample_items(self, limit):
         source_hash = hashlib.sha256(Path(self.sample_labels_path).read_bytes()).hexdigest()
@@ -263,7 +311,9 @@ class CategorizationJobs:
         if source == 'ledger':
             direction = ('outflow' if item.get('amount_cents', 0) < 0 else
                          'inflow' if item.get('amount_cents', 0) > 0 else 'zero')
-            evidence.update(kind=item.get('kind'), kind_confirmed=bool(item.get('manual_override')),
+            evidence.update(kind=item.get('kind'),
+                            kind_confirmed=bool(item.get('manual_override')
+                                                or item.get('type_rule_id')),
                             amount_direction=direction)
         return hashlib.sha256(_json(evidence).encode()).hexdigest(), evidence
 
@@ -335,7 +385,8 @@ class CategorizationJobs:
                     finally:
                         rule_db.close()
                     evidence.update(kind=tx['kind'],
-                                    kind_confirmed=bool(tx['manual_override']),
+                                    kind_confirmed=bool(tx['manual_override']
+                                                        or tx.get('type_rule_id')),
                                     amount_direction=direction)
                     if tx.get('source_type'):
                         evidence['source_type'] = tx['source_type'][:100]
@@ -346,7 +397,9 @@ class CategorizationJobs:
                                     amount_direction=members[0].get('amount_direction') or 'unknown')
                     if members[0].get('source_type'):
                         evidence['source_type'] = members[0]['source_type'][:100]
+                allow_bank_paypal = source == 'ledger' and members[0].get('account_type') == 'regular'
                 cache_material = {'evidence': evidence, 'context': context_evidence,
+                                   'bank_paypal_eligible': allow_bank_paypal,
                                   'rule':rule, 'versions': categorization.versions(),
                                   'model':getattr(self.adapter,'model','offline')}
                 if source == 'samples':
@@ -360,7 +413,8 @@ class CategorizationJobs:
                 if cached:
                     decision = json.loads(cached[0])
                 else:
-                    decision = categorization.propose(evidence, adapter=self.adapter, rule=rule)
+                    decision = categorization.propose(evidence, adapter=self.adapter, rule=rule,
+                        allow_bank_paypal=allow_bank_paypal)
                     if self._stop.is_set():
                         return
                     if decision.get('reason') not in _PROTOCOL_ERRORS | {'model_unavailable'}:
@@ -498,12 +552,26 @@ class CategorizationJobs:
             rows = db.execute('''SELECT t.id,t.import_id,t.source_row,t.date,
                 t.amount_cents,t.account,t.description,t.category,t.kind,t.review_version,
                 coalesce((SELECT d.manual_override FROM classification_decisions d
-                    WHERE d.transaction_id=t.id),0) manual_override ''' + membership +
+                    WHERE d.transaction_id=t.id),0) manual_override,
+                (SELECT n.currency FROM paypal_native_events n WHERE n.cad_transaction_id=t.id) native_currency,
+                (SELECT n.amount_minor FROM paypal_native_events n WHERE n.cad_transaction_id=t.id) native_amount_minor,
+                (SELECT n.precision FROM paypal_native_events n WHERE n.cad_transaction_id=t.id) native_precision,
+                (SELECT n.cad_authority FROM paypal_native_events n WHERE n.cad_transaction_id=t.id) cad_authority ''' + membership +
                 ' ORDER BY t.date DESC,t.id DESC LIMIT ? OFFSET ?',
                 (baseline, limit, offset)).fetchall()
         return {'group_id': group_id, 'revision': revision, 'offset': offset,
                 'total': total, 'transactions': [
-                    dict(row, manual_override=bool(row['manual_override'])) for row in rows]}
+                    self._with_native(dict(row, manual_override=bool(row['manual_override'])))
+                    for row in rows]}
+
+    @staticmethod
+    def _with_native(row):
+        native = {key: row.pop(key) for key in ('native_currency', 'native_amount_minor',
+                                                'native_precision', 'cad_authority')}
+        if native['native_currency'] is not None:
+            row['native'] = {'currency': native['native_currency'], 'amount_minor': native['native_amount_minor'],
+                             'precision': native['native_precision'], 'cad_authority': native['cad_authority']}
+        return row
 
     def transaction_category(self, transaction_id):
         if type(transaction_id) is not int or not 1 <= transaction_id <= 2**53 - 1:
@@ -626,6 +694,8 @@ class CategorizationJobs:
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
             chosen=[]
+            approved_transfer_ids=[]
+            approved_paypal_transfer_ids=[]
             for selection in selections:
                 if type(selection.get('revision')) is not int:
                     raise ValueError('Proposal revision must be an integer.')
@@ -647,13 +717,32 @@ class CategorizationJobs:
                 if category is not None: category=_canonical(category)
                 if source == 'samples' and category is None:
                     raise ValueError('Choose a canonical category for a sample judgment.')
-                if source == 'ledger' and kind != 'expense': category=None
+                if source == 'ledger' and kind not in ('expense', 'transfer'): category=None
+                if source == 'ledger' and kind == 'transfer' and category is None:
+                    category = 'Other'
+                if source == 'ledger' and kind == 'paypal_transfer' and category is None:
+                    category = 'Other'
                 if source=='ledger':
                     for item in baseline:
+                        stored_kind = ('expense' if kind in ('transfer', 'paypal_transfer')
+                                       else kind or item['kind'])
                         cur=db.execute('''UPDATE transactions SET kind=?,category=?,review_version=review_version+1
                             WHERE id=? AND review_version=? AND kind=? AND category=?''',
-                            (kind or item['kind'],category or 'Uncategorized',item['id'],item['review_version'],item['kind'],item['category']))
+                            (stored_kind,category or 'Uncategorized',item['id'],item['review_version'],item['kind'],item['category']))
                         if cur.rowcount != 1: raise Conflict('Transaction changed; no selected groups were approved.')
+                        if kind is not None:
+                            transfers.classify(db, item['id'], transfer=kind == 'transfer',
+                                                category=category or 'Uncategorized',
+                                                defer_pairing=kind == 'transfer')
+                            if kind == 'transfer':
+                                approved_transfer_ids.append(item['id'])
+                            elif kind == 'paypal_transfer':
+                                db.execute('''UPDATE transactions SET paypal_transfer_intent=1,
+                                    category=? WHERE id=?''', (category or 'Other', item['id']))
+                                approved_paypal_transfer_ids.append(item['id'])
+                            else:
+                                db.execute('UPDATE transactions SET paypal_transfer_intent=0 WHERE id=?',
+                                           (item['id'],))
                         category_value = category or 'Uncategorized'
                         provenance = _json({
                             'decision': decision,
@@ -689,14 +778,27 @@ class CategorizationJobs:
                             merchant_rules.save_rule(db, scope='exact_description',
                                 value=tx['description'], category=category, account=tx['account'],
                                 institution=institution)
-                    if learn and category and kind == 'expense':
+                    if learn and category and kind in ('expense', 'transfer'):
                         tx = db.execute('SELECT description,account,import_id,amount_cents FROM transactions WHERE id=?',
                                         (baseline[0]['id'],)).fetchone()
                         mapping = db.execute('SELECT mapping FROM imports WHERE id=?',
                                              (tx['import_id'],)).fetchone()
                         institution = json.loads(mapping['mapping']).get('institution', '')
                         self._learn_category(db, source, row, tx, institution, category,
-                                             match_scope=match_scope)
+                                              match_scope=match_scope)
+                    if learn and kind in ('expense', 'income', 'transfer', 'paypal_transfer',
+                                          'investment', 'contribution'):
+                        tx = db.execute('SELECT description,account,import_id,amount_cents FROM transactions WHERE id=?',
+                                        (baseline[0]['id'],)).fetchone()
+                        mapping = db.execute('SELECT mapping FROM imports WHERE id=?',
+                                             (tx['import_id'],)).fetchone()
+                        transfers.remember_type(db, tx['description'], tx['account'],
+                            json.loads(mapping['mapping']).get('institution', ''), kind,
+                            match_scope=match_scope,
+                            source_type=baseline[0].get('source_type', ''),
+                            direction_scope=('outflow' if tx['amount_cents'] < 0 else
+                                             'inflow' if tx['amount_cents'] > 0 else 'zero'),
+                            country=_country(baseline[0].get('country')) or '')
                 else:
                     current_hash = hashlib.sha256(Path(self.sample_labels_path).read_bytes()).hexdigest()
                     if any(item['source_hash'] != current_hash for item in baseline):
@@ -707,14 +809,28 @@ class CategorizationJobs:
                         self._learn_sample_category(db,row,baseline,category,
                                                     match_scope=match_scope)
                 chosen.append(row['id'])
+            if approved_transfer_ids:
+                transfers.reconcile(db, approved_transfer_ids)
+            if approved_paypal_transfer_ids:
+                from money.ledger import Ledger
+                Ledger.reconcile_paypal_funding(db)
             db.executemany("UPDATE categorization_proposals SET status='approved' WHERE id=?",[(i,) for i in chosen])
             confirmed = [selection['group_id'] for selection in selections]
             excluded=[]
+            excluded_transaction_ids = set()
             for item in exclude_groups:
-                pending_row=db.execute("SELECT revision FROM categorization_proposals WHERE source=? AND group_key=? AND status='proposed'",(source,item['group_id'])).fetchone()
+                pending_row=db.execute('''SELECT revision,baseline FROM categorization_proposals
+                    WHERE source=? AND group_key=? AND status='proposed' ''',
+                    (source,item['group_id'])).fetchone()
                 if not pending_row or pending_row['revision']!=item['revision']:
                     raise Conflict('Excluded proposal changed; reload review groups.')
                 excluded.append(item['group_id'])
+                excluded_transaction_ids.update(
+                    member['id'] for member in json.loads(pending_row['baseline']))
+            if source == 'ledger':
+                self._apply_confirmed_type_rules(
+                    db, places_proofs=prepared_places,
+                    exclude_transaction_ids=excluded_transaction_ids)
             applied, applied_ids = self._rescan_confirmed(
                 db, source, excluded, places_proofs=prepared_places)
             remaining = db.execute("SELECT count(*) FROM categorization_proposals WHERE source=? AND status='proposed'", (source,)).fetchone()[0]
@@ -822,7 +938,7 @@ class CategorizationJobs:
         return prepared
 
     def _prepare_rule_change_places(self, source, rule_id, revision, action, match_scope):
-        if not self.merchant_index_path:
+        if not self.merchant_index_path or action == 'delete':
             return {}
         with self._db() as db:
             rule=db.execute('SELECT * FROM confirmed_category_rules WHERE id=? AND source=?',
@@ -918,7 +1034,7 @@ class CategorizationJobs:
         existing = db.execute('''SELECT id,match_scope,category FROM confirmed_category_rules
           WHERE source=? AND source_hash='' AND core=? AND account_scope=? AND institution_scope=?
           AND country_scope=? AND direction_scope=? AND source_type_scope=?
-          AND matching_version=?''',
+          AND matching_version=? AND deleted=0''',
           (source,core,tx['account'],mapping.get('institution',''),country,direction,source_type,
            merchant_matching.MATCHING_VERSION)).fetchall()
         if existing:
@@ -950,7 +1066,7 @@ class CategorizationJobs:
         existing=db.execute('''SELECT id,match_scope,category FROM confirmed_category_rules
           WHERE source='samples' AND source_hash=? AND core=? AND account_scope=''
           AND institution_scope='' AND country_scope=? AND direction_scope=?
-          AND source_type_scope=? AND matching_version=?''',
+          AND source_type_scope=? AND matching_version=? AND deleted=0''',
           (source_hash,core,country,direction,source_type,
            merchant_matching.MATCHING_VERSION)).fetchall()
         if existing:
@@ -970,6 +1086,188 @@ class CategorizationJobs:
                           (rule_id,evidence['description'])).fetchone():
             db.execute('INSERT INTO confirmed_merchant_aliases(source,rule_id,description,core) VALUES(?,?,?,?)',
                        ('samples',rule_id,evidence['description'],core))
+
+    def _apply_confirmed_type_rules(self, db, *, places_proofs=None,
+                                    exclude_transaction_ids=()):
+        """Reuse saved ledger types on unprotected history before categorization."""
+        if not db.execute('''SELECT 1 FROM confirmed_transaction_type_rules
+            WHERE active=1 LIMIT 1''').fetchone():
+            return 0
+        rows = db.execute('''SELECT t.*,i.mapping,i.source,a.account_type,
+                coalesce(d.manual_override,0) manual_override
+            FROM transactions t JOIN imports i ON i.id=t.import_id
+            JOIN accounts a ON a.id=t.account_id
+            LEFT JOIN classification_decisions d ON d.transaction_id=t.id
+            WHERE t.type_rule_id IS NULL AND t.kind IN ('expense','income')
+              AND t.amount_cents != 0 AND coalesce(d.manual_override,0)=0
+              AND NOT EXISTS (SELECT 1 FROM transfer_pairs p
+                WHERE p.debit_transaction_id=t.id OR p.credit_transaction_id=t.id)
+            ORDER BY t.id''').fetchall()
+        source_rows = {}
+        plan = []
+        for raw_row in rows:
+            row = dict(raw_row)
+            if row['id'] in exclude_transaction_ids:
+                continue
+            if row['account_type'] != 'regular':
+                continue
+            mapping = json.loads(row['mapping'])
+            if row['import_id'] not in source_rows:
+                columns = self._source_columns(mapping)
+                required = {columns['date'], columns['description'], columns['amount']}
+                headers, records = read_statement(row['source'].removeprefix('\ufeff'), required)
+                source_rows[row['import_id']] = {
+                    source_row: dict(zip(headers, values)) for source_row, values in records
+                }
+            raw = source_rows[row['import_id']].get(row['source_row'], {})
+            evidence = merchant_matching.ledger_context(raw)
+            country = _country(evidence.get('country') or mapping.get('country')) or ''
+            rule = transfers.confirmed_type(
+                db, row['description'], row['account'], mapping.get('institution', ''),
+                evidence.get('source_type', ''), amount_cents=row['amount_cents'],
+                country=country, account_type=row['account_type'])
+            if not rule:
+                continue
+            category_rule = None
+            if rule['kind'] == 'transfer':
+                category_rule = self._confirmed_rule(
+                    evidence, row, db=db, places_proofs=places_proofs)
+            current_category = row['category']
+            if rule['kind'] in ('transfer', 'paypal_transfer'):
+                category = (current_category if current_category != 'Uncategorized'
+                            else category_rule['category'] if category_rule else 'Other')
+            else:
+                category = current_category
+            plan.append((row, rule, category_rule, category))
+
+        transfer_ids = []
+        final_types = {}
+        changed_ids = set()
+        for row, rule, category_rule, category in plan:
+            if rule['kind'] == 'transfer':
+                cursor = db.execute('''UPDATE transactions SET type_rule_id=?,
+                    type_rule_revision=?,type_rule_baseline_kind=?
+                    WHERE id=? AND review_version=? AND type_rule_id IS NULL
+                      AND coalesce((SELECT manual_override FROM classification_decisions
+                                    WHERE transaction_id=?),0)=0''',
+                    (rule['id'], rule['revision'], row['kind'], row['id'],
+                     row['review_version'], row['id']))
+                if cursor.rowcount != 1:
+                    continue
+                transfers.classify(db, row['id'], transfer=True, category=category,
+                                   defer_pairing=True)
+                transfer_ids.append(row['id'])
+                final_types[row['id']] = 'transfer'
+            elif rule['kind'] == 'paypal_transfer':
+                cursor = db.execute('''UPDATE transactions SET kind='expense',category=?,
+                    paypal_transfer_intent=1,type_rule_id=?,type_rule_revision=?,
+                    type_rule_baseline_kind=?,review_version=review_version+1
+                    WHERE id=? AND review_version=? AND type_rule_id IS NULL
+                      AND coalesce((SELECT manual_override FROM classification_decisions
+                                    WHERE transaction_id=?),0)=0''',
+                    (category, rule['id'], rule['revision'], row['kind'], row['id'],
+                     row['review_version'], row['id']))
+                if cursor.rowcount != 1:
+                    continue
+                final_types[row['id']] = 'paypal_transfer'
+            else:
+                cursor = db.execute('''UPDATE transactions SET kind=?,category=?,
+                    type_rule_id=?,type_rule_revision=?,type_rule_baseline_kind=?,
+                    review_version=review_version+1
+                    WHERE id=? AND review_version=? AND type_rule_id IS NULL
+                      AND coalesce((SELECT manual_override FROM classification_decisions
+                                    WHERE transaction_id=?),0)=0''',
+                    (rule['kind'], category, rule['id'], rule['revision'], row['kind'],
+                     row['id'], row['review_version'], row['id']))
+                if cursor.rowcount != 1:
+                    continue
+                final_types[row['id']] = rule['kind']
+            changed_ids.add(row['id'])
+            if category_rule and row['category'] == 'Uncategorized':
+                from money.normalization import NORMALIZATION_VERSION
+                provenance = _json({
+                    'source': 'confirmed_category_rule', 'rule_id': category_rule['id'],
+                    'revision': category_rule['revision'],
+                    'matching_version': category_rule['matching_version'],
+                    'match_scope': category_rule['match_scope'],
+                    'match_method': category_rule.get('_match_method', 'exact_core'),
+                    'places_evidence': category_rule.get(
+                        '_places_evidence', {'status': 'not_consulted', 'method': 'exact_core'}),
+                })
+                db.execute('''INSERT INTO classification_decisions(transaction_id,status,category,
+                    normalization_version,rules_version,category_set_version,category_provenance,
+                    manual_override)
+                    VALUES(?,'accepted',?,?,'confirmed-category-v1',?,?,0)
+                    ON CONFLICT(transaction_id) DO UPDATE SET status='accepted',
+                    category=excluded.category,category_provenance=excluded.category_provenance,
+                    manual_override=0,category_confidence=NULL,updated_at=CURRENT_TIMESTAMP''',
+                    (row['id'], category, NORMALIZATION_VERSION,
+                     categorization.CATEGORY_SET_VERSION, provenance))
+
+        if transfer_ids:
+            transfers.reconcile(
+                db, transfer_ids, exclude_transaction_ids=exclude_transaction_ids)
+        paypal_ids = [row['id'] for row, rule, _, _ in plan
+                      if rule['kind'] == 'paypal_transfer' and row['id'] in changed_ids]
+        if paypal_ids:
+            from money.ledger import Ledger
+            Ledger.reconcile_paypal_funding(db)
+        if not changed_ids:
+            return 0
+
+        proposals = db.execute('''SELECT id,group_key,decision,baseline
+            FROM categorization_proposals WHERE source='ledger' AND status='proposed'
+            ORDER BY id''').fetchall()
+        for proposal in proposals:
+            baseline = json.loads(proposal['baseline'])
+            member_ids = {item.get('id') for item in baseline}
+            if not member_ids & changed_ids:
+                continue
+            current = []
+            for item in baseline:
+                row = db.execute('''SELECT id,kind,category,review_version
+                    FROM transactions WHERE id=?''', (item['id'],)).fetchone()
+                if not row:
+                    current = []
+                    break
+                state, _ = transfers.status(db, item['id'])
+                paypal_transfer = db.execute(
+                    'SELECT paypal_transfer_intent FROM transactions WHERE id=?',
+                    (item['id'],)).fetchone()[0]
+                transaction_type = ('paypal_transfer' if paypal_transfer else
+                                    'transfer' if state in ('unpaired', 'paired', 'legacy')
+                                    else row['kind'])
+                current.append({
+                    'id': row['id'], 'kind': row['kind'], 'category': row['category'],
+                    'review_version': row['review_version'], 'transaction_type': transaction_type,
+                })
+            fully_applied = bool(current) and member_ids.issubset(changed_ids)
+            types = {item['transaction_type'] for item in current}
+            if len(types) != 1:
+                fully_applied = False
+            kind = next(iter(types)) if len(types) == 1 else None
+            decision = {
+                'proposed_kind': kind,
+                'proposed_category': (current[0]['category']
+                                      if current and kind in ('expense', 'transfer',
+                                                              'paypal_transfer') else None),
+                'reason': 'confirmed_transaction_type_rule',
+            }
+            expense_needs_category = (
+                kind == 'expense' and any(item['category'] == 'Uncategorized'
+                                          for item in current))
+            if expense_needs_category and fully_applied:
+                old_decision = json.loads(proposal['decision'])
+                decision['proposed_category'] = old_decision.get('proposed_category')
+                decision['reason'] = old_decision.get('reason', 'confirmed_transaction_type_rule')
+            next_status = ('proposed' if expense_needs_category and fully_applied
+                           else 'approved' if fully_applied else 'stale')
+            db.execute('''UPDATE categorization_proposals SET status=?,decision=?,baseline=?,
+                revision=revision+1 WHERE id=? AND status='proposed' ''',
+                (next_status, _json(decision),
+                 _json([{key: item[key] for key in ('id', 'review_version', 'kind', 'category')}
+                         for item in current]), proposal['id']))
+        return len(changed_ids)
 
     def _confirmed_rule(self, evidence, tx, db=None, source='ledger', source_hash='',
                         places_proofs=None):
@@ -1135,7 +1433,10 @@ class CategorizationJobs:
                   WHERE t.id=?''',(member['id'],)).fetchone()
                 if (not row or row['manual_override'] or row['kind'] != 'expense'
                         or row['category'] != 'Uncategorized'
-                        or row['review_version'] != member.get('review_version')):
+                        or row['review_version'] != member.get('review_version')
+                        or connection.execute('''SELECT 1 FROM transfer_pairs
+                            WHERE debit_transaction_id=? OR credit_transaction_id=?''',
+                            (member['id'], member['id'])).fetchone()):
                     return
                 current.append(row)
             if not current:
@@ -1202,7 +1503,11 @@ class CategorizationJobs:
                 eligible = True
                 for item in baseline:
                     row = db.execute('SELECT kind,category,review_version FROM transactions WHERE id=?',(item['id'],)).fetchone()
-                    if not row or row['kind'] != 'expense' or row['category'] != 'Uncategorized' or row['review_version'] != item['review_version']:
+                    if (not row or row['kind'] != 'expense' or row['category'] != 'Uncategorized'
+                            or row['review_version'] != item['review_version']
+                            or db.execute('''SELECT 1 FROM transfer_pairs
+                                WHERE debit_transaction_id=? OR credit_transaction_id=?''',
+                                (item['id'], item['id'])).fetchone()):
                         eligible = False; break
                 applied_group=eligible and self._apply_confirmed_members(baseline,rule,db=db)
             else:
@@ -1218,13 +1523,232 @@ class CategorizationJobs:
                 applied.append(proposal['group_key'])
         return len(applied), applied
 
-    def rules(self, source='ledger'):
+    def rules(self, source='ledger', include_deleted=False):
         if source not in ('ledger','samples'): raise ValueError('Invalid source.')
+        if type(include_deleted) is not bool:
+            raise ValueError('Include deleted must be a boolean.')
         with self._db() as db:
-            rows=db.execute('SELECT * FROM confirmed_category_rules WHERE source=? ORDER BY id',(source,)).fetchall()
+            rows=db.execute('''SELECT * FROM confirmed_category_rules
+                WHERE source=? AND (deleted=0 OR ?) ORDER BY id''',
+                (source,include_deleted)).fetchall()
             return {'rules':[dict(row,aliases=[dict(a) for a in db.execute(
                 'SELECT id,description,core,active FROM confirmed_merchant_aliases WHERE rule_id=?',
                 (row['id'],)).fetchall()]) for row in rows]}
+
+    def transaction_type_rules(self, include_deleted=False):
+        if type(include_deleted) is not bool:
+            raise ValueError('Include deleted must be a boolean.')
+        with self._db() as db:
+            rows = db.execute('''SELECT id,description,account_scope,institution_scope,country_scope,
+                kind,active,revision,match_scope,source_type_scope,direction_scope,deleted
+                FROM confirmed_transaction_type_rules WHERE deleted=0 OR ?
+                ORDER BY id''', (include_deleted,)).fetchall()
+        return {'rules': [dict(row) for row in rows]}
+
+    def rule_transactions(self, rule_kind, rule_id, revision, source='ledger', view='applied',
+                          offset=0, limit=20, snapshot_id=None):
+        from money.rule_inspection import inspect_rule
+        with self._db() as db:
+            db.execute('BEGIN')
+            return inspect_rule(self, db, rule_kind, rule_id, revision, source, view,
+                                offset, limit, snapshot_id)
+
+    def preview_transaction_type_rule(self, rule_id, revision, action, kind=None):
+        request = self._validate_type_rule_request(rule_id, revision, action, kind)
+        with self._db() as db:
+            db.execute('BEGIN')
+            rule = db.execute('SELECT * FROM confirmed_transaction_type_rules WHERE id=?',
+                              (rule_id,)).fetchone()
+            if rule is None or rule['revision'] != revision or rule['deleted']:
+                raise Conflict('Transaction type rule changed; reload Rules.')
+            snapshots = self._matching_type_rule_rows(
+                db, rule, target_kind=kind if action == 'update_type' else None)
+            rule_baselines = [tuple(row) for row in db.execute('''SELECT id,revision,kind,active,
+                description,account_scope,institution_scope,country_scope,match_scope,
+                source_type_scope,direction_scope
+                FROM confirmed_transaction_type_rules ORDER BY id''')]
+            from money.rule_inspection import type_rule_impacts
+            impacts = type_rule_impacts(snapshots, rule_id)
+        token = uuid.uuid4().hex
+        self._type_rule_previews[token] = {
+            **request,
+            'snapshots': snapshots,
+            'rule_baselines': rule_baselines,
+            'active': bool(rule['active']),
+        }
+        return {'rule_id': rule_id, 'revision': revision, 'action': action,
+                **({'kind': kind} if kind is not None else {}),
+                'preview_token': token,
+                'impacts': impacts}
+
+    def update_transaction_type_rule(self, rule_id, revision, action, preview_token, kind=None,
+                                     operation_id=None):
+        request = self._validate_type_rule_request(rule_id, revision, action, kind)
+        preview = self._type_rule_previews.get(preview_token)
+        if not preview or any(preview.get(key) != value for key, value in request.items()):
+            raise Conflict('Transaction type preview is unavailable; preview the correction again.')
+        with self._db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            operation = None
+            if action == 'delete':
+                from money.rule_lifecycle import prepare_operation
+                operation = prepare_operation(db, 'type_rule_delete', {
+                    'rule_id': rule_id, 'revision': revision, 'action': action,
+                    'preview_token': preview_token, 'operation_id': operation_id})
+            elif operation_id is not None:
+                raise ValueError('Operation ID is only accepted for rule deletion.')
+            rule = db.execute('SELECT * FROM confirmed_transaction_type_rules WHERE id=?',
+                              (rule_id,)).fetchone()
+            if rule is None or rule['revision'] != revision or rule['deleted']:
+                raise Conflict('Transaction type rule changed; reload Rules.')
+            current = self._matching_type_rule_rows(
+                db, rule, target_kind=kind if action == 'update_type' else None)
+            if current != preview['snapshots']:
+                raise Conflict('Affected transactions changed; preview the correction again.')
+            current_rules = [tuple(row) for row in db.execute('''SELECT id,revision,kind,active,
+                description,account_scope,institution_scope,country_scope,match_scope,
+                source_type_scope,direction_scope
+                FROM confirmed_transaction_type_rules ORDER BY id''')]
+            if current_rules != preview['rule_baselines']:
+                raise Conflict('A transaction type rule changed; preview the correction again.')
+
+            next_revision = revision + 1
+            if action == 'update_type':
+                db.execute('''UPDATE confirmed_transaction_type_rules SET kind=?,revision=?
+                    WHERE id=? AND revision=?''', (kind, next_revision, rule_id, revision))
+            else:
+                db.execute('''UPDATE confirmed_transaction_type_rules SET active=0,revision=?,deleted=?
+                    WHERE id=? AND revision=?''', (next_revision, int(action == 'delete'), rule_id, revision))
+
+            affected_ids = []
+            classifications = []
+            for item in current:
+                if item['manual_override'] or item['legacy']:
+                    continue
+                if action in ('disable', 'delete'):
+                    if item['type_rule_id'] != rule_id:
+                        continue
+                    target_kind = item['type_rule_baseline_kind']
+                    rule_id_value, rule_revision, baseline_kind = None, 0, ''
+                else:
+                    if item['type_rule_id'] not in (None, rule_id):
+                        continue
+                    target_kind = kind
+                    baseline_kind = (item['type_rule_baseline_kind']
+                                     if item['type_rule_id'] == rule_id
+                                     else item['kind'])
+                    rule_id_value, rule_revision = rule_id, next_revision
+                stored_kind = ('expense' if target_kind in ('transfer', 'paypal_transfer')
+                               else target_kind)
+                category = item['category']
+                if target_kind in ('transfer', 'paypal_transfer') and category in (
+                        '', 'Uncategorized'):
+                    category = 'Other'
+                cursor = db.execute('''UPDATE transactions SET kind=?,category=?,
+                    paypal_transfer_intent=?,
+                    type_rule_id=?,type_rule_revision=?,type_rule_baseline_kind=?,
+                    review_version=review_version+1 WHERE id=? AND review_version=?''',
+                    (stored_kind, category, int(target_kind == 'paypal_transfer'),
+                     rule_id_value, rule_revision, baseline_kind, item['id'],
+                     item['review_version']))
+                if cursor.rowcount != 1:
+                    raise Conflict('Affected transaction changed; reload Rules.')
+                classifications.append((item['id'], target_kind, category))
+                affected_ids.append(item['id'])
+
+            for transaction_id, target_kind, category in classifications:
+                transfers.classify(db, transaction_id, transfer=target_kind == 'transfer',
+                                   category=category, defer_pairing=target_kind == 'transfer')
+            transfers.reconcile(db, [transaction_id for transaction_id, target_kind, _
+                                     in classifications if target_kind == 'transfer'])
+            if any(item['paypal_transfer_intent'] or kind == 'paypal_transfer'
+                   for item in current):
+                from money.ledger import Ledger
+                Ledger.reconcile_paypal_funding(db)
+            if affected_ids:
+                db.executemany('''UPDATE categorization_proposals SET status='stale'
+                    WHERE source='ledger' AND status='proposed' AND EXISTS (
+                      SELECT 1 FROM json_each(categorization_proposals.baseline) member
+                      WHERE json_extract(member.value,'$.id')=?)''',
+                    [(identifier,) for identifier in affected_ids])
+            result = {'rule_id': rule_id, 'revision': next_revision, 'action': action,
+                      **({'kind': kind} if kind is not None else {}),
+                      'active': 1 if action == 'update_type' else 0}
+            if operation:
+                from money.rule_lifecycle import save_operation
+                result = save_operation(db, operation, dict(result, deleted=True))
+        self._type_rule_previews.pop(preview_token, None)
+        return result
+
+    @staticmethod
+    def _validate_type_rule_request(rule_id, revision, action, kind):
+        if (type(rule_id) is not int or rule_id < 1
+                or type(revision) is not int or revision < 1
+                or action not in ('update_type', 'disable', 'delete')
+                or (action == 'update_type' and kind not in
+                    ('expense', 'income', 'transfer', 'paypal_transfer',
+                     'investment', 'contribution'))
+                or (action in ('disable', 'delete') and kind is not None)):
+            raise ValueError('Invalid transaction type rule correction.')
+        return {'rule_id': rule_id, 'revision': revision, 'action': action, 'kind': kind}
+
+    @staticmethod
+    def _matching_type_rule_rows(db, rule, target_kind=None):
+        from money.merchant_rules import primary_description
+        matched = []
+        rows = db.execute('''SELECT t.*,i.mapping,a.account_type,
+            coalesce(d.manual_override,0) manual_override
+            FROM transactions t JOIN imports i ON i.id=t.import_id
+            JOIN accounts a ON a.id=t.account_id
+            LEFT JOIN classification_decisions d ON d.transaction_id=t.id
+            ORDER BY t.id''').fetchall()
+        source_rows = {}
+        for row in rows:
+            if row['account_type'] != 'regular':
+                continue
+            mapping = json.loads(row['mapping'])
+            if row['import_id'] not in source_rows:
+                columns = CategorizationJobs._source_columns(mapping)
+                required = {columns['date'], columns['description'], columns['amount']}
+                source = db.execute('SELECT source FROM imports WHERE id=?',
+                                    (row['import_id'],)).fetchone()[0]
+                headers, records = read_statement(source.removeprefix('\ufeff'), required)
+                source_rows[row['import_id']] = {
+                    source_row: dict(zip(headers, values)) for source_row, values in records}
+            raw = source_rows[row['import_id']].get(row['source_row'], {})
+            evidence = merchant_matching.ledger_context(raw)
+            if rule['source_type_scope'] and evidence.get('source_type', '') != rule['source_type_scope']:
+                continue
+            if rule['country_scope'] and (_country(evidence.get('country')) or '') != rule['country_scope']:
+                continue
+            direction = ('outflow' if row['amount_cents'] < 0 else
+                         'inflow' if row['amount_cents'] > 0 else 'zero')
+            if rule['direction_scope'] and direction != rule['direction_scope']:
+                continue
+            if ((rule['account_scope'] and row['account'] != rule['account_scope'])
+                    or (rule['institution_scope'] and mapping.get('institution', '') != rule['institution_scope'])):
+                continue
+            if rule['match_scope'] == 'exact':
+                matches = primary_description(row['description']) == rule['description']
+            else:
+                candidate = merchant_matching.core(row['description'], evidence.get('location', ''))
+                matches = (candidate == rule['description'] or
+                           merchant_matching.branch_match(rule['description'], candidate))
+            if not matches:
+                continue
+            matched.append({
+                'id': row['id'], 'review_version': row['review_version'],
+                'kind': row['kind'], 'category': row['category'],
+                'account_type': row['account_type'],
+                'transfer_intent': row['transfer_intent'],
+                'paypal_transfer_intent': row['paypal_transfer_intent'],
+                'legacy': row['kind'] == 'transfer' and not row['transfer_intent'],
+                'type_rule_id': row['type_rule_id'],
+                'type_rule_revision': row['type_rule_revision'],
+                'type_rule_baseline_kind': row['type_rule_baseline_kind'],
+                'manual_override': bool(row['manual_override']),
+            })
+        return matched
 
     def preview_rule(self, source, rule_id, revision, action, category=None, alias_id=None,
                      match_scope=None):
@@ -1232,25 +1756,39 @@ class CategorizationJobs:
                                  commit=False)
 
     def change_rule(self, source, rule_id, revision, action, preview_token, category=None,
-                    alias_id=None, match_scope=None):
+                    alias_id=None, match_scope=None, operation_id=None):
         return self._rule_change(source,rule_id,revision,action,category,alias_id,match_scope,
                                  commit=True,
-                                 preview_token=preview_token)
+                                 preview_token=preview_token, operation_id=operation_id)
 
     def _rule_change(self, source, rule_id, revision, action, category, alias_id, match_scope,
-                     commit, preview_token=None):
-        if source not in ('ledger','samples') or type(rule_id) is not int or type(revision) is not int or action not in ('update_category','disable','exclude_alias','update_scope'):
+                     commit, preview_token=None, operation_id=None, _connection=None,
+                     _memberships=False):
+        if source not in ('ledger','samples') or type(rule_id) is not int or type(revision) is not int or action not in ('update_category','disable','delete','exclude_alias','update_scope'):
             raise ValueError('Invalid rule change.')
+        if action == 'delete' and any(value is not None for value in (category, alias_id, match_scope)):
+            raise ValueError('Deletion accepts no category, alias or matching-scope change.')
+        if operation_id is not None and (not commit or action != 'delete'):
+            raise ValueError('Operation ID is only accepted for rule deletion.')
         if action == 'update_category': category=_canonical(category)
         if action == 'update_scope' and match_scope not in ('exact','branches'):
             raise ValueError('Invalid rule scope change.')
         places_proofs=self._prepare_rule_change_places(
             source,rule_id,revision,action,match_scope)
-        with self._db() as db:
-            db.execute('BEGIN IMMEDIATE')
+        with self._db(_connection) as db:
+            if not db.in_transaction:
+                db.execute('BEGIN IMMEDIATE' if commit else 'BEGIN')
+            operation = None
+            if commit and action == 'delete':
+                from money.rule_lifecycle import prepare_operation
+                operation = prepare_operation(db, 'category_rule_delete', {
+                    'source': source, 'rule_id': rule_id, 'revision': revision,
+                    'action': action, 'preview_token': preview_token,
+                    'operation_id': operation_id})
             rule=db.execute('SELECT * FROM confirmed_category_rules WHERE id=? AND source=?',(rule_id,source)).fetchone()
-            if not rule or rule['revision'] != revision: raise Conflict('Rule changed; reload the rule list.')
-            if source=='samples' and action=='update_scope':
+            if not rule or rule['revision'] != revision or (rule['deleted'] and not _memberships):
+                raise Conflict('Rule changed; reload the rule list.')
+            if source=='samples' and action in ('update_scope', 'delete'):
                 current_hash=(hashlib.sha256(Path(self.sample_labels_path).read_bytes()).hexdigest()
                               if self.sample_labels_path and Path(self.sample_labels_path).is_file() else '')
                 if current_hash != rule['source_hash']:
@@ -1267,20 +1805,9 @@ class CategorizationJobs:
                                    (alias_id, rule_id)).fetchone()
                 excluded_alias_key = merchant_matching.alias_key(alias['description'])
             def matches_context(transaction, mapping, evidence):
-                amount=transaction['amount_cents']
-                direction='outflow' if amount<0 else 'inflow' if amount>0 else 'zero'
+                from money.rule_inspection import category_scope_matches
                 effective_scope = match_scope if action == 'update_scope' else rule['match_scope']
-                return (
-                    (merchant_matching.core(transaction['description'],evidence.get('location','')) == rule['core']
-                     or effective_scope == 'branches' and
-                     merchant_matching.branch_match(rule['core'],
-                         merchant_matching.core(transaction['description'],evidence.get('location',''))))
-                    and transaction['account'] == rule['account_scope']
-                    and mapping.get('institution','') == rule['institution_scope']
-                    and (_country(evidence.get('country')) or '') == rule['country_scope']
-                    and direction == rule['direction_scope']
-                    and evidence.get('source_type','') == rule['source_type_scope']
-                )
+                return category_scope_matches(rule, transaction, mapping, evidence, effective_scope)
             if source == 'ledger':
                 for proposal in db.execute("SELECT id,group_key,revision,evidence,baseline FROM categorization_proposals WHERE source='ledger' AND status='proposed'"):
                     evidence, baseline=json.loads(proposal['evidence']),json.loads(proposal['baseline'])
@@ -1314,7 +1841,8 @@ class CategorizationJobs:
                 for row in automatic:
                     mapping=json.loads(row['mapping'])
                     if row['import_id'] not in automatic_sources:
-                        required={mapping['date'],mapping['description'],mapping['amount']}
+                        columns=self._source_columns(mapping)
+                        required={columns['date'],columns['description'],columns['amount']}
                         headers,source_rows=read_statement(
                             row['source'].removeprefix('\ufeff'),required)
                         automatic_sources[row['import_id']]={
@@ -1338,7 +1866,8 @@ class CategorizationJobs:
                 for row in manual_rows:
                     mapping=json.loads(row['mapping'])
                     if row['import_id'] not in raw_by_import:
-                        required={mapping['date'],mapping['description'],mapping['amount']}
+                        columns=self._source_columns(mapping)
+                        required={columns['date'],columns['description'],columns['amount']}
                         headers,source_rows=read_statement(row['source'].removeprefix('\ufeff'),required)
                         raw_by_import[row['import_id']]={source_row:dict(zip(headers,values))
                                                         for source_row,values in source_rows}
@@ -1479,11 +2008,13 @@ class CategorizationJobs:
                                             fresh.append(dict(row))
                                     db.execute("UPDATE categorization_proposals SET status='proposed',revision=revision+1,baseline=? WHERE id=?",
                                                (_json(fresh), approved['id']))
-                elif action=='disable': db.execute('UPDATE confirmed_category_rules SET active=0,revision=revision+1 WHERE id=?',(rule_id,))
+                elif action in ('disable', 'delete'):
+                    db.execute('''UPDATE confirmed_category_rules SET active=0,deleted=?,
+                        revision=revision+1 WHERE id=?''', (int(action == 'delete'), rule_id))
                 else:
                     db.execute('UPDATE confirmed_merchant_aliases SET active=0 WHERE id=?',(alias_id,))
                     db.execute('UPDATE confirmed_category_rules SET revision=revision+1 WHERE id=?',(rule_id,))
-                if source=='ledger' and action in ('update_category','disable','exclude_alias'):
+                if source=='ledger' and action in ('update_category','disable','delete','exclude_alias'):
                     target = category if action == 'update_category' else 'Uncategorized'
                     derived = ([{'transaction_id': row['transaction_id']} for row in automatic]
                                if action == 'exclude_alias' else
@@ -1496,13 +2027,13 @@ class CategorizationJobs:
                           WHERE id=? AND EXISTS(SELECT 1 FROM classification_decisions d
                           WHERE d.transaction_id=? AND d.manual_override=0)''',
                           (target,item['transaction_id'],item['transaction_id']))
-                        decision_status='review' if action in ('disable','exclude_alias') else 'accepted'
+                        decision_status='review' if action in ('disable','delete','exclude_alias') else 'accepted'
                         db.execute('''UPDATE classification_decisions SET category=?,status=?,
                           category_provenance=?,updated_at=CURRENT_TIMESTAMP WHERE transaction_id=? AND manual_override=0''',
                           (target,decision_status,_json({'source':'confirmed_category_rule','rule_id':rule_id,
                                          'revision':revision+1,'matching_version':rule['matching_version']}),
                            item['transaction_id']))
-                if action in ('disable','exclude_alias'):
+                if action in ('disable','delete','exclude_alias'):
                     if source=='ledger':
                         derived_ids=[row['transaction_id'] for row in derived]
                     else:
@@ -1543,11 +2074,23 @@ class CategorizationJobs:
                           (category,_json(judgment),item['evidence_id'],rule['source_hash'],rule_id))
                 if action in ('update_category','update_scope'):
                     self._rescan_confirmed(db, source, [], places_proofs=places_proofs)
-        return {'preview_token':token,'affected_pending':sum(len(members) for _,_,_,members in pending_keys),
-                  'affected_automatic':len(automatic) if action in
-                  ('update_category','update_scope','disable','exclude_alias') else 0,
-                 'protected_manual':len(protected_rows),
-                 'changed':commit,'rule_id':rule_id}
+            result = {'preview_token':token,'affected_pending':sum(len(members) for _,_,_,members in pending_keys),
+                      'affected_automatic':len(automatic) if action in
+                      ('update_category','update_scope','disable','delete','exclude_alias') else 0,
+                      'protected_manual':len(protected_rows),
+                      'changed':commit,'rule_id':rule_id}
+            if _memberships:
+                item_key = 'transaction_id' if source == 'ledger' else 'evidence_id'
+                result['memberships'] = {
+                    'pending': [member[0]['id'] if source == 'ledger' else member['evidence_id']
+                                for _, _, _, members in pending_keys for member in members],
+                    'derived': [row[item_key] for row in automatic],
+                    'protected': [row[item_key] for row in protected_rows]}
+            if operation:
+                from money.rule_lifecycle import save_operation
+                result = save_operation(db, operation, dict(result, deleted=True,
+                    revision=revision + 1, source=source, action=action, active=0))
+        return result
 
     def _merchant_metadata(self, source, evidence, baseline):
         core=merchant_matching.core(evidence.get('description',''),evidence.get('location',''))

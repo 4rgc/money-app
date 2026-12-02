@@ -21,10 +21,20 @@ export function getScrollRegionMaxHeight({
   if (viewport === 0) return 0
 
   const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+  const viewportBottom = viewport + visualOffsetTop
   const viewportCap = Math.min(viewport * 0.55, fallbackMax * safeZoom)
-  const below = viewport + visualOffsetTop - Math.max(top, visualOffsetTop) - reserve * safeZoom
-  const minimumHeight = Math.min(minimum * safeZoom, viewportCap)
-  return Math.floor(Math.min(viewportCap, Math.max(minimumHeight, below)) / safeZoom)
+  const logicalViewport = viewport / safeZoom
+  const minimumHeight = Math.min(minimum, logicalViewport)
+  const fallbackHeight = Math.min(minimum * safeZoom, viewportCap) / safeZoom
+  if (top >= viewportBottom) return Math.floor(fallbackHeight)
+
+  const availableHeight = (
+    viewportBottom - Math.max(top, visualOffsetTop) - reserve * safeZoom
+  ) / safeZoom
+  return Math.floor(Math.min(
+    logicalViewport,
+    Math.max(minimumHeight, availableHeight),
+  ))
 }
 
 export type ScrollRegionStyleTarget = {

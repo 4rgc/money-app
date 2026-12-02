@@ -39,6 +39,100 @@ class MerchantLearningTests(unittest.TestCase):
         preview = self.ledger.preview(source, 'fictional-card', {'institution': 'fictional-bank'})
         self.ledger.commit(preview['token'], [0])
 
+    def immutable_evidence(self):
+        return (
+            [tuple(row) for row in self.ledger.db.execute(
+                'SELECT id,source,mapping FROM imports ORDER BY id')],
+            [tuple(row) for row in self.ledger.db.execute(
+                'SELECT id,import_id,source_row,amount_cents FROM transactions ORDER BY id')],
+        )
+
+    def test_matching_version_reconsiders_pending_evidence_without_rewriting_confirmed_history(self):
+        from money import merchant_matching
+
+        self.import_text('Fictional Version Market')
+        jobs = CategorizationJobs(self.path, self.adapter)
+        started = jobs.start()
+        self.wait(jobs, started['id'])
+        group = jobs.groups()['groups'][0]
+        jobs.approve('ledger', [{'group_id': group['id'], 'revision': group['revision']}],
+                     learn=True)
+        self.import_text('Fictional Version Market')
+        original = self.immutable_evidence()
+        rules = jobs.rules()['rules']
+        decisions = [tuple(row) for row in self.ledger.db.execute(
+            'SELECT * FROM classification_decisions ORDER BY transaction_id')]
+        with patch.object(merchant_matching, 'MATCHING_VERSION', 'fictional-matching-v99'):
+            self.import_text('Fictional Version Market')
+            pending = max(self.ledger.transactions(), key=lambda row: row['id'])
+            self.assertEqual(pending['category'], 'Uncategorized')
+            self.wait(jobs, jobs.start()['id'])
+            self.assertEqual(jobs.groups()['total'], 1)
+            self.assertEqual(jobs.rules()['rules'], rules)
+            self.assertEqual([tuple(row) for row in self.ledger.db.execute(
+                'SELECT * FROM classification_decisions WHERE transaction_id!=? ORDER BY transaction_id',
+                (pending['id'],))], decisions)
+            current = self.immutable_evidence()
+            self.assertEqual(current[0][:-1], original[0])
+            self.assertEqual(current[1][:-1], original[1])
+        jobs.close()
+
+    def test_index_refresh_reconsiders_places_not_independent_category_or_confirmed_knowledge(self):
+        from money.merchant_index import activate_index, create_index
+
+        def places(path, brand):
+            rows = []
+            for source_id, name, country, place_brand in (
+                    ('anchor', 'fictional branch market', 'JP', 'Q-FIXTURE'),
+                    ('branch', 'fictional branch market sapporo', 'JP', brand),
+                    ('ca', 'fictional canadian shop', 'CA', 'Q-CA')):
+                rows.append({
+                    'source_id': source_id, 'canonical_name': name, 'country': country,
+                    'brand_wikidata': place_brand, 'names_json': json.dumps({'primary': name}),
+                    'brand_json': '{}', 'address_freeform': '', 'locality': '',
+                    'region': '', 'postcode': '', 'taxonomy_json': '{}',
+                    'sources_json': '[]', 'feature_version': 1, 'confidence': .8,
+                })
+            create_index(path, rows, {'fixture': brand})
+
+        active = self.path.parent / 'fictional-index.sqlite'
+        places(active, 'Q-CONFLICT')
+        self.import_text('fictional branch market')
+        self.import_text('fictional branch market sapporo')
+        self.import_text('Independent Grocery')
+        jobs = CategorizationJobs(self.path, self.adapter, merchant_index_path=active)
+        self.wait(jobs, jobs.start()['id'])
+        anchor = next(g for g in jobs.groups()['groups']
+                      if g['description'] == 'fictional branch market')
+        jobs.approve('ledger', [{'group_id': anchor['id'], 'revision': anchor['revision'],
+                                 'category': 'Dining'}], learn=True, match_scope='branches')
+        independent = next(g for g in jobs.groups()['groups']
+                           if g['description'] == 'Independent Grocery')
+        jobs.approve('ledger', [{'group_id': independent['id'],
+                                 'revision': independent['revision']}])
+        pending = jobs.groups()['groups'][0]
+        self.assertEqual(pending['merchant_match']['places_evidence']['status'], 'conflict')
+        original = self.immutable_evidence()
+        rules = jobs.rules()['rules']
+        protected = [tuple(row) for row in self.ledger.db.execute(
+            'SELECT * FROM classification_decisions ORDER BY transaction_id')]
+        calls = len(self.adapter.calls)
+        staging = self.path.parent / 'fictional-staging.sqlite'
+        places(staging, 'Q-FIXTURE')
+        activate_index(staging, active)
+        refreshed = jobs.groups()['groups'][0]
+        self.assertEqual(refreshed['merchant_match']['places_evidence']['status'], 'corroborated')
+        self.assertEqual(jobs.rules()['rules'], rules)
+        self.assertEqual([tuple(row) for row in self.ledger.db.execute(
+            'SELECT * FROM classification_decisions ORDER BY transaction_id')], protected)
+        self.wait(jobs, jobs.start()['id'])
+        self.assertEqual(len(self.adapter.calls), calls)
+        rows = {row['description']: row for row in self.ledger.transactions()}
+        self.assertEqual(rows['fictional branch market sapporo']['category'], 'Dining')
+        self.assertEqual(rows['Independent Grocery']['category'], 'Groceries')
+        self.assertEqual(self.immutable_evidence(), original)
+        jobs.close()
+
     @staticmethod
     def wait(jobs, ident):
         for _ in range(300):
@@ -339,6 +433,81 @@ class MerchantLearningTests(unittest.TestCase):
                              'disable', preview['preview_token'])
         jobs.close()
 
+    def test_category_correction_preserves_unrelated_manual_nonexpense_and_sample_history(self):
+        self.assert_rule_correction_protects_history('update_category')
+
+    def test_disable_preserves_unrelated_manual_nonexpense_and_sample_history(self):
+        self.assert_rule_correction_protects_history('disable')
+
+    def test_alias_exclusion_preserves_unrelated_manual_nonexpense_and_sample_history(self):
+        self.assert_rule_correction_protects_history('exclude_alias')
+
+    def assert_rule_correction_protects_history(self, action):
+        self.import_text('Fictional Alpha Market')
+        self.import_text('Fictional Beta Market')
+        sample = self.path.parent / 'fictional-correction-sample.csv'
+        sample.write_text(
+            'evidence_id,description,location,country\n'
+            'sample-alpha,Fictional Alpha Market,,\n', encoding='utf-8')
+        sample_original = sample.read_bytes()
+        jobs = CategorizationJobs(self.path, self.adapter, sample)
+        self.wait(jobs, jobs.start()['id'])
+        groups = jobs.groups()['groups']
+        jobs.approve('ledger', [{'group_id': group['id'], 'revision': group['revision']}
+                                for group in groups], learn=True)
+        for description in ('Fictional Alpha Market', 'Fictional Alpha Market',
+                            'Fictional Alpha Market', 'Fictional Beta Market'):
+            self.import_text(description)
+        rows = sorted(self.ledger.transactions(), key=lambda row: row['id'])
+        manual, nonexpense, derived, unrelated = rows[2:]
+        for row, kind, category in (
+                (manual, 'expense', 'Shopping'), (nonexpense, 'contribution', 'Other')):
+            self.ledger.update(row['id'], {
+                'kind': kind, 'category': category, 'irregular': False, 'group_name': ''})
+        self.wait(jobs, jobs.start('samples')['id'])
+        sample_group = jobs.groups('samples')['groups'][0]
+        jobs.approve('samples', [{'group_id': sample_group['id'],
+                                  'revision': sample_group['revision'], 'category': 'Home'}],
+                     learn=True)
+        original = self.immutable_evidence()
+        preserved_ids = (rows[0]['id'], rows[1]['id'], manual['id'],
+                         nonexpense['id'], unrelated['id'])
+        protected = [dict(row) for row in self.ledger.db.execute(
+            'SELECT * FROM transactions ORDER BY id') if row['id'] in preserved_ids]
+        decisions = [dict(row) for row in self.ledger.db.execute(
+            'SELECT * FROM classification_decisions ORDER BY transaction_id')
+                     if row['transaction_id'] in preserved_ids]
+        sample_decisions = [tuple(row) for row in self.ledger.db.execute(
+            'SELECT * FROM sample_category_decisions ORDER BY evidence_id')]
+        rule = next(rule for rule in jobs.rules()['rules']
+                    if any(alias['description'] == 'Fictional Alpha Market'
+                           for alias in rule['aliases']))
+        unrelated_rule = next(item for item in jobs.rules()['rules'] if item['id'] != rule['id'])
+        options = ({'category': 'Dining'} if action == 'update_category' else
+                   {'alias_id': next(alias['id'] for alias in rule['aliases']
+                                     if alias['description'] == 'Fictional Alpha Market')}
+                   if action == 'exclude_alias' else {})
+        preview = jobs.preview_rule('ledger', rule['id'], rule['revision'], action, **options)
+        self.assertEqual(preview['affected_automatic'], 1)
+        self.assertGreaterEqual(preview['protected_manual'], 2)
+        self.assertEqual(self.immutable_evidence(), original)
+        jobs.change_rule('ledger', rule['id'], rule['revision'], action,
+                         preview['preview_token'], **options)
+        self.assertEqual(next(row for row in self.ledger.transactions()
+                              if row['id'] == derived['id'])['category'],
+                         'Dining' if action == 'update_category' else 'Uncategorized')
+        self.assertEqual([dict(row) for row in self.ledger.db.execute(
+            'SELECT * FROM transactions ORDER BY id') if row['id'] in preserved_ids], protected)
+        self.assertEqual([dict(row) for row in self.ledger.db.execute(
+            'SELECT * FROM classification_decisions ORDER BY transaction_id')
+                          if row['transaction_id'] in preserved_ids], decisions)
+        self.assertIn(unrelated_rule, jobs.rules()['rules'])
+        self.assertEqual([tuple(row) for row in self.ledger.db.execute(
+            'SELECT * FROM sample_category_decisions ORDER BY evidence_id')], sample_decisions)
+        self.assertEqual(sample.read_bytes(), sample_original)
+        self.assertEqual(self.immutable_evidence(), original)
+        jobs.close()
+
     def test_alias_exclusion_reopens_only_matching_derived_history_and_blocks_reattachment(self):
         self.import_text('PRESTO PAYMENT')
         self.import_text('PRESTO AUTOPAY')
@@ -373,6 +542,7 @@ class MerchantLearningTests(unittest.TestCase):
         self.assertEqual(sibling['category'], 'Groceries')
 
         alias = aliases['PRESTO PAYMENT']
+        original = self.immutable_evidence()
         preview = jobs.preview_rule('ledger', rule['id'], rule['revision'],
                                     'exclude_alias', alias_id=alias['id'])
         self.assertEqual(preview['affected_automatic'], 1)
@@ -380,6 +550,7 @@ class MerchantLearningTests(unittest.TestCase):
         changed = jobs.change_rule('ledger', rule['id'], rule['revision'], 'exclude_alias',
                                    preview['preview_token'], alias_id=alias['id'])
         self.assertTrue(changed['changed'])
+        self.assertEqual(self.immutable_evidence(), original)
         by_id = {item['id']: item for item in self.ledger.transactions()}
         self.assertEqual(by_id[future_id]['category'], 'Uncategorized')
         self.assertEqual(by_id[future_id]['classification_status'], 'review')
@@ -427,8 +598,10 @@ class MerchantLearningTests(unittest.TestCase):
                 SET category_provenance='{"source":"confirmed_category_rule","rule_id":10}'
                 WHERE transaction_id=?''', (tx_by_description['PRESTO PAYMENT']['id'],))
         preview = jobs.preview_rule('ledger', rule['id'], rule['revision'], 'disable')
+        original = self.immutable_evidence()
         jobs.change_rule('ledger', rule['id'], rule['revision'], 'disable',
                          preview['preview_token'])
+        self.assertEqual(self.immutable_evidence(), original)
         row = next(item for item in self.ledger.transactions()
                    if item['id'] == tx_by_description['PRESTO AUTOPAY']['id'])
         unaffected = next(item for item in self.ledger.transactions()
@@ -489,9 +662,13 @@ class MerchantLearningTests(unittest.TestCase):
                         'revision': 1, 'matching_version': 'merchant-core-v2'})))
         preview = jobs.preview_rule('samples', rule_id, 1, 'exclude_alias',
                                    alias_id=aliases['PRESTO PAYMENT'])
+        original = self.immutable_evidence()
+        sample_original = labels.read_bytes()
         self.assertEqual(preview['affected_automatic'], 1)
         jobs.change_rule('samples', rule_id, 1, 'exclude_alias', preview['preview_token'],
-                         alias_id=aliases['PRESTO PAYMENT'])
+                          alias_id=aliases['PRESTO PAYMENT'])
+        self.assertEqual(self.immutable_evidence(), original)
+        self.assertEqual(labels.read_bytes(), sample_original)
         with jobs._db() as db:
             self.assertIsNone(db.execute(
                 "SELECT 1 FROM sample_category_decisions WHERE evidence_id='fictional-payment'"
@@ -844,9 +1021,10 @@ class MerchantLearningTests(unittest.TestCase):
             old_columns, old_rows = before[table]
             new_columns, new_rows = after[table]
             if table == 'confirmed_category_rules':
-                self.assertEqual(new_columns[:-1], old_columns)
-                self.assertEqual(tuple(row[:-1] for row in new_rows), old_rows)
-                self.assertEqual({row[-1] for row in new_rows}, {'exact'})
+                self.assertEqual(set(new_columns) - set(old_columns), {'match_scope'})
+                self.assertEqual(tuple(tuple(row[new_columns.index(column)] for column in old_columns)
+                                       for row in new_rows), old_rows)
+                self.assertEqual({row[new_columns.index('match_scope')] for row in new_rows}, {'exact'})
             else:
                 self.assertEqual((new_columns, new_rows), (old_columns, old_rows), table)
 

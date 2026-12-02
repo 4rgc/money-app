@@ -1,4 +1,5 @@
 import { safeImportError } from "./import-errors.ts"
+import { workspaceIdentity } from "./workspace.ts"
 
 export type ApiResult<T> =
   | { status: "ok"; value: T }
@@ -55,7 +56,8 @@ export function createApiTransport({
         signal: controller.signal,
         ...(write
           ? {
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json",
+                ...(workspaceIdentity() ? { "X-Money-Workspace": workspaceIdentity()! } : {}) },
               body: serializedBody,
             }
           : {}),

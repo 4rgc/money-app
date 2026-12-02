@@ -5,11 +5,13 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from money.categorization_jobs import CategorizationJobs, Conflict
 from money.ledger import Ledger
 from money.categorization import CATEGORIES
+from money import categorization
 from money.merchant_decision import DecisionRejected
 
 
@@ -30,12 +32,21 @@ class CategorizationJobsTests(unittest.TestCase):
         self.adapter = Adapter()
 
     def tearDown(self):
+        self.doCleanups()
         self.ledger.db.close()
         self.tmp.cleanup()
 
     def import_rows(self, text):
         p = self.ledger.preview(text, 'fictional account', {})
         self.ledger.commit(p['token'], list(range(len(p['rows']))))
+
+    def immutable_evidence(self):
+        return (
+            [tuple(row) for row in self.ledger.db.execute(
+                'SELECT id,source,mapping FROM imports ORDER BY id')],
+            [tuple(row) for row in self.ledger.db.execute(
+                'SELECT id,import_id,source_row,amount_cents FROM transactions ORDER BY id')],
+        )
 
     @staticmethod
     def wait(jobs, ident):
@@ -124,6 +135,60 @@ class CategorizationJobsTests(unittest.TestCase):
         second = jobs.start(); self.wait(jobs, second['id'])
         self.assertEqual(len(self.adapter.calls), first_count)
         jobs.close()
+
+    def test_persistent_cache_isolated_by_account_and_sample_source_hash(self):
+        text = 'Date,Description,Amount\n2026-01-01,Repeat Shop,-1\n'
+        for account in ('fictional-a', 'fictional-b'):
+            preview = self.ledger.preview(text, account, {})
+            self.ledger.commit(preview['token'], [0])
+        original = self.immutable_evidence()
+        sample = Path(self.tmp.name) / 'fictional-cache.csv'
+        sample.write_text(
+            'evidence_id,description,location,country,amount_direction\n'
+            'one,Repeat Shop,,,outflow\n', encoding='utf-8')
+        jobs = CategorizationJobs(self.path, self.adapter, sample)
+        self.addCleanup(jobs.close)
+        self.assertEqual(self.wait(jobs, jobs.start()['id'])['status'], 'complete')
+        self.assertEqual(len(self.adapter.calls), 4)
+        jobs.close()
+        jobs = CategorizationJobs(self.path, self.adapter, sample)
+        self.addCleanup(jobs.close)
+        self.wait(jobs, jobs.start()['id'])
+        self.assertEqual(len(self.adapter.calls), 4)
+        self.wait(jobs, jobs.start('samples')['id'])
+        self.assertEqual(len(self.adapter.calls), 6)
+        self.wait(jobs, jobs.start('samples')['id'])
+        self.assertEqual(len(self.adapter.calls), 6)
+        sample.write_text(sample.read_text().replace('one,', 'two,'), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'source changed'):
+            jobs.start('samples')
+        self.assertEqual(len(self.adapter.calls), 6)
+        self.assertEqual(self.immutable_evidence(), original)
+
+    def test_each_category_cache_dependency_invalidates_independently(self):
+        self.import_rows('Date,Description,Amount\n2026-01-01,Version Shop,-1\n')
+        original = self.immutable_evidence()
+        jobs = CategorizationJobs(self.path, self.adapter)
+        self.addCleanup(jobs.close)
+        self.wait(jobs, jobs.start()['id'])
+        self.assertEqual(len(self.adapter.calls), 2)
+        dependencies = (
+            (self.adapter, 'model', 'fictional-model-v2', 'model_version'),
+            (categorization, 'PROMPT_VERSION', 'fictional-prompt-v2', 'prompt_version'),
+            (categorization, 'CATEGORY_SET_VERSION', 'fictional-categories-v2', 'category_set_version'),
+            (categorization, 'NORMALIZATION_VERSION', 'fictional-normalization-v2', 'normalization_version'),
+        )
+        for target, attribute, value, provenance_key in dependencies:
+            with self.subTest(dependency=attribute):
+                before = len(self.adapter.calls)
+                with patch.object(target, attribute, value):
+                    self.assertEqual(self.wait(jobs, jobs.start()['id'])['status'], 'complete')
+                    self.assertEqual(len(self.adapter.calls), before + 2)
+                    group = jobs.groups()['groups'][0]
+                    self.assertEqual(group['provenance'][provenance_key], value)
+                    self.wait(jobs, jobs.start()['id'])
+                    self.assertEqual(len(self.adapter.calls), before + 2)
+                self.assertEqual(self.immutable_evidence(), original)
 
     def test_invalid_model_response_is_not_cached_and_can_be_retried(self):
         self.import_rows('Date,Description,Amount\n2026-01-01,Retry Shop,-1\n')
@@ -338,7 +403,7 @@ class CategorizationJobsTests(unittest.TestCase):
         self.assertEqual(jobs.info()['sources']['ledger']['exceptions'],1)
         jobs.close()
 
-    def test_confirmed_transfer_is_not_reclassified_or_counted_as_spending(self):
+    def test_confirmed_unpaired_transfer_remains_expense_and_is_not_reclassified(self):
         self.import_rows('Date,Description,Amount\n2026-01-01,Internal Move,-100\n')
         row=self.ledger.transactions()[0]
         self.ledger.update(row['id'],{'kind':'transfer','category':'Uncategorized',
@@ -348,10 +413,13 @@ class CategorizationJobsTests(unittest.TestCase):
         self.assertEqual(self.wait(jobs,started['id'])['status'],'complete')
         self.assertEqual(self.adapter.calls,[])
         report=self.ledger.report()
-        self.assertEqual(report['summary']['total_cents'],0)
+        self.assertEqual(report['summary']['total_cents'],10000)
+        saved = self.ledger.transactions()[0]
+        self.assertEqual((saved['kind'], saved['transaction_type'], saved['transfer_status']),
+                         ('expense', 'transfer', 'unpaired'))
         jobs.close()
 
-    def test_model_proposed_transfer_can_be_approved_without_becoming_spending(self):
+    def test_model_proposed_transfer_can_be_approved_as_unpaired_expense(self):
         self.import_rows('Date,Description,Amount\n2026-01-01,Fictional Internal Move,-100\n')
         class TransferAdapter(Adapter):
             def decide(self, evidence, *, decision):
@@ -363,8 +431,70 @@ class CategorizationJobsTests(unittest.TestCase):
         self.assertEqual(group['proposed_kind'], 'transfer')
         self.assertIsNone(group['proposed_category'])
         jobs.approve('ledger', [{'group_id': group['id'], 'revision': group['revision']}])
-        self.assertEqual(self.ledger.transactions()[0]['kind'], 'transfer')
-        self.assertEqual(self.ledger.report()['summary']['total_cents'], 0)
+        saved = self.ledger.transactions()[0]
+        self.assertEqual((saved['kind'], saved['transaction_type']), ('expense', 'transfer'))
+        self.assertEqual(saved['category'], 'Other')
+        self.assertEqual(self.ledger.report()['summary']['total_cents'], 10000)
+        jobs.close()
+
+    def test_review_can_learn_paypal_transfer_with_existing_consent_and_reuse_it(self):
+        self.import_rows(
+            'Date,Description,Amount\n'
+            '2026-01-01,Fictional PayPal settlement,-10\n'
+            '2026-01-02,Fictional PayPal settlement Online,-12\n'
+            '2026-01-03,Fictional PayPal settlement Debit,-14\n'
+            '2026-01-04,Fictional PayPal settlement POS,-16\n')
+        rows = self.ledger.transactions()
+        manual_id = next(row['id'] for row in rows if row['date'] == '2026-01-04')
+        self.ledger.update(manual_id, {
+            'kind': 'expense', 'category': 'Dining',
+            'irregular': False, 'group_name': '',
+        })
+        class ExpenseAdapter(Adapter):
+            def decide(self, evidence, *, decision):
+                return {'choice': 'expense'} if decision == 'type' else super().decide(
+                    evidence, decision=decision)
+        jobs = CategorizationJobs(self.path, ExpenseAdapter())
+        started = jobs.start()
+        self.assertEqual(self.wait(jobs, started['id'])['status'], 'complete')
+        groups = jobs.groups()['groups']
+        group = next(item for item in groups
+                     if item['description'] == 'Fictional PayPal settlement')
+        excluded = next(item for item in groups
+                        if item['description'] == 'Fictional PayPal settlement Debit')
+        result = jobs.approve(
+            'ledger', [{'group_id': group['id'], 'revision': group['revision'],
+                        'kind': 'paypal_transfer'}],
+            learn=True, match_scope='branches',
+            exclude_groups=[{'group_id': excluded['id'], 'revision': excluded['revision']}])
+        self.assertEqual(result['approved'], 1)
+        saved = {row['date']: row for row in self.ledger.transactions()}
+        original = saved['2026-01-01']
+        self.assertEqual((original['kind'], original['transaction_type'],
+                          original['paypal_transfer_status'], original['category']),
+                         ('expense', 'paypal_transfer', 'pending', 'Other'))
+        rule = next(item for item in jobs.transaction_type_rules()['rules']
+                    if item['kind'] == 'paypal_transfer')
+        self.assertEqual((rule['account_scope'], rule['description']),
+                         ('fictional account', 'fictional paypal settlement'))
+        self.assertEqual(rule['match_scope'], 'branches')
+        self.assertEqual((saved['2026-01-02']['transaction_type'],
+                          saved['2026-01-02']['paypal_transfer_status']),
+                         ('paypal_transfer', 'pending'))
+        self.assertNotEqual(saved['2026-01-03']['transaction_type'], 'paypal_transfer')
+        self.assertEqual((saved['2026-01-04']['transaction_type'],
+                          saved['2026-01-04']['category']), ('expense', 'Dining'))
+        remaining_groups = jobs.groups()['groups']
+        self.assertEqual([item['id'] for item in remaining_groups], [excluded['id']])
+        preview = self.ledger.preview(
+            'Date,Description,Amount\n2026-01-05,Fictional PayPal settlement Reload,-10\n',
+            'fictional account', {})
+        self.ledger.commit(preview['token'], [0])
+        later_id = next(row['id'] for row in self.ledger.transactions()
+                        if row['date'] == '2026-01-05')
+        later = next(row for row in self.ledger.transactions() if row['id'] == later_id)
+        self.assertEqual((later['transaction_type'], later['paypal_transfer_status']),
+                         ('paypal_transfer', 'pending'))
         jobs.close()
 
     def test_uncategorized_expense_is_reported_as_incomplete_review(self):

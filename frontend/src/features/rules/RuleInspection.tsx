@@ -5,6 +5,7 @@ import type { CategorizationRule } from "@/lib/api/categorization"
 import type { Draft } from "./model"
 import { RuleEditor } from "./RuleEditor"
 import type { RulesSession } from "./session-store"
+import { RuleLifecyclePanel } from "./RuleLifecyclePanel"
 
 export function RuleInspection({ rule, draft, session, locked, stale, previewing }: {
   rule: CategorizationRule
@@ -61,6 +62,8 @@ export function RuleInspection({ rule, draft, session, locked, stale, previewing
         </dl>
         <p className="text-muted-foreground">Local-place evidence is optional and is not a category source. Missing model or merchant index does not block saved-rule inspection. No model or index lookup is requested here.</p>
       </details>
+      <RuleLifecyclePanel kind="category" source={rule.source} fingerprint={rule.source_hash || undefined}
+        id={rule.id} revision={rule.revision} name={rule.core} stale={stale} />
     </section>
   )
 }

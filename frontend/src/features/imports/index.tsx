@@ -9,6 +9,7 @@ import { useImportsSession } from "./session"
 import { PreviewRows } from "./PreviewRows"
 import { AccountSetup } from "./AccountSetup"
 import { useControlFocus } from "./use-control-focus"
+import { AccountRules } from "../account-rules/AccountRules"
 export { ImportsSessionProvider } from "./session"
 
 const steps = ["File and account", "Mapping", "Preview", "Final check"]
@@ -81,15 +82,24 @@ export function ImportsScreen() {
       <p className="break-words">{operation.setup.filename} · {operation.setup.account} · {operation.selected.length} selected rows</p>
       <p>The submitted source, mapping and selection are frozen independently of any setup edits. No new import can be submitted until this outcome is checked.</p>
        <details><summary className="cursor-pointer">Submitted source and selection</summary>
-         <p>Source rows: {operation.selected.map(index => operation.preview.rows[index].source_row).join(", ")}</p>
+          <p>Source rows: {operation.preview.adapter === "paypal"
+            ? operation.selected.flatMap(index => operation.preview.adapter === "paypal" ? operation.preview.groups[index]?.source_rows ?? [] : []).join(", ")
+            : operation.selected.map(index => operation.preview.adapter === "generic" ? operation.preview.rows[index]?.source_row : "").join(", ")}</p>
          <ScrollRegion label="Submitted import mapping" reserve={80}><pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(operation.setup.mapping, null, 2)}</pre></ScrollRegion>
          <ScrollRegion label="Submitted raw source" reserve={80}><pre className="whitespace-pre-wrap break-all text-xs">{operation.setup.source}</pre></ScrollRegion>
       </details>
-      <Button disabled={!!busy} onClick={() => void store.recover()}>Check saved ledger</Button>
+        <Button className="min-h-11 whitespace-normal" disabled={!!busy} onClick={() => void store.recover()}>{operation.setup.adapter === "paypal" ? "Check PayPal import status" : "Check saved ledger"}</Button>
     </section>}
     <section className="space-y-4" aria-labelledby="import-stage">
       <h2 id="import-stage" ref={heading} tabIndex={-1} className="text-lg font-semibold outline-offset-4">{steps[step]}</h2>
-      {step === 0 && <fieldset disabled={locked} className="min-w-0 space-y-4">
+    {step === 0 && <fieldset disabled={locked} className="min-w-0 space-y-4">
+        <div className="space-y-2"><Label htmlFor="import-format">Import format</Label>
+          <select id="import-format" className="min-h-11 w-full rounded border border-foreground/60 bg-background p-2 text-sm focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground focus-visible:outline-offset-2"
+            disabled={locked || !!state.creation} value={setup.adapter} onChange={event => store.setAdapter(event.target.value as "generic" | "paypal")}>
+            <option value="generic">Generic CSV/TSV</option><option value="paypal">PayPal activity CSV</option>
+          </select>
+          {setup.adapter === "paypal" && <p className="text-sm text-muted-foreground">PayPal CSV uses the versioned local interpretation. Purchases, refunds, funding and bookkeeping are separated before import. All source rows are retained, including unresolved groups.</p>}
+        </div>
         <div className="space-y-2"><Label htmlFor="import-file">Statement file</Label>
           <Input id="import-file" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" className="min-w-0"
             onChange={event => void store.setFile(event.target.files?.[0])} />
@@ -100,6 +110,14 @@ export function ImportsScreen() {
       </fieldset>}
       {step === 1 && <fieldset disabled={locked} className="min-w-0 space-y-4">
         <p>Enter exact header names, including case. The server validates the entire file; errors reject all rows. Correct the mapping or upload a corrected file — rows cannot be edited here.</p>
+        {setup.adapter === "paypal" ? <div className="space-y-2">
+          <p>PayPal CSV fields are interpreted by the selected adapter. This is not generic signed-row import.</p>
+          <Label htmlFor="import-date-format">Date format</Label>
+          <select id="import-date-format" className="min-h-11 w-full rounded border border-foreground/60 bg-background p-2 text-sm" value={setup.mapping.date_format}
+            onChange={event => store.setMapping({ date_format: event.target.value })}>
+            <option value="%Y-%m-%d">YYYY-MM-DD</option><option value="%m/%d/%Y">MM/DD/YYYY</option><option value="%d/%m/%Y">DD/MM/YYYY</option>
+          </select>
+        </div> : <>
         <div className="grid gap-4 sm:grid-cols-3">{(["date", "description", "amount"] as const).map(key =>
           <div key={key} className="min-w-0 space-y-2"><Label htmlFor={`import-${key}`}>{key === "date" ? "Date column" : key === "description" ? "Description column" : "Amount column"}</Label>
             <Input id={`import-${key}`} value={setup.mapping[key]} onChange={event => store.setMapping({ [key]: event.target.value })} /></div>)}</div>
@@ -115,15 +133,50 @@ export function ImportsScreen() {
           </select></div>
         <div className="space-y-2"><Label htmlFor="import-institution">Institution identifier (optional)</Label>
           <Input id="import-institution" maxLength={100} value={setup.mapping.institution} onChange={event => store.setMapping({ institution: event.target.value })} /></div>
+        </>}
       </fieldset>}
-      {step >= 2 && preview && <>
+      {step >= 2 && preview && preview.adapter === "paypal" && <>
+        <p className="break-words">{setup.filename} · {setup.account} · PayPal adapter {preview.adapter_version}</p>
+        <p>Preview groups: {preview.counts.groups}. Source rows retained: {preview.counts.source_rows}.</p>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+          <div><dt>Purchases</dt><dd>{preview.counts.purchases}</dd></div>
+          <div><dt>Refunds</dt><dd>{preview.counts.refunds}</dd></div>
+          <div><dt>Funding movements</dt><dd>{preview.counts.funding}</dd></div>
+          <div><dt>Bookkeeping</dt><dd>{preview.counts.bookkeeping}</dd></div>
+          <div><dt>Unresolved groups</dt><dd>{preview.counts.unresolved}</dd></div>
+        </dl>
+        <p>Every group is selected as one atomic import. Individual rows and partial groups cannot be selected.</p>
+        {preview.already_imported && <Alert>This file was already imported for this PayPal account. Exact replay is blocked.</Alert>}
+        <ScrollRegion label="PayPal interpretation preview" reserve={120}>
+          <ul className="divide-y rounded border">
+            {preview.groups.map(group => <li key={group.id} className="min-w-0 space-y-2 p-3">
+              <div className="flex flex-wrap justify-between gap-2">
+                <strong>{group.date}{group.time ? ` · ${group.time} ${group.timezone}` : ""}</strong>
+                <span>{group.kind}{group.amount_cents === null ? "" : ` · ${formatCadCents(group.amount_cents)} CAD`}</span>
+              </div>
+              <p className="break-words">{group.description || "No merchant description in this group"}</p>
+              <p>{group.status === "unresolved" ? `Unresolved: ${group.reason ?? "Reason unavailable"}` : "Interpretation ready"}. Source rows: {group.source_rows.join(", ")}</p>
+              <details><summary className="cursor-pointer">Original source cells</summary>
+                {group.rows.map(row => <div key={row.source_row} className="mt-2 overflow-wrap-anywhere rounded border p-2">
+                  <strong>Source row {row.source_row}</strong>
+                  <dl className="grid grid-cols-1 gap-1 sm:grid-cols-2">{row.headers.map((header, index) => <div key={`${row.source_row}-${index}`}>
+                    <dt className="font-medium">{header}</dt><dd className="break-words">{row.values[index]}</dd>
+                  </div>)}</dl>
+                </div>)}
+              </details>
+            </li>)}
+          </ul>
+        </ScrollRegion>
+        {step === 3 && <Alert>All source rows in this preview will be committed together, including unresolved groups and bookkeeping. The finalized file cannot be replayed.</Alert>}
+      </>}
+      {step >= 2 && preview && preview.adapter !== "paypal" && <>
         <p className="break-words">{setup.filename} · {setup.account}</p>
          <details><summary className="cursor-pointer">Original file evidence</summary>
            <ScrollRegion label="Original raw file source" reserve={80}><pre className="whitespace-pre-wrap break-all text-xs">{setup.source}</pre></ScrollRegion>
         </details>
         {preview.already_imported && <Alert>This file was already imported for this account. Exact replay is blocked. {finalWarning}</Alert>}
         <p>{selected.length} selected · {preview.rows.length - selected.length} skipped · {preview.rows.length} source rows</p>
-        {step === 2 && <>
+         {step === 2 && <>
           <p className="text-sm text-muted-foreground">Possible historical overlaps start unchecked; select only if they are real additional purchases. Identical purchases within this file remain distinct. Check normalized dates and signed CAD amounts.</p>
           <PreviewRows preview={preview} selected={selected} disabled={locked || preview.already_imported} toggle={index => store.toggle(index)} />
         </>}
@@ -140,12 +193,13 @@ export function ImportsScreen() {
       </>}
       {step >= 2 && !preview && !operation && !state.notice && <p>No valid preview. Go back to Mapping and preview the current setup.</p>}
       <div className="flex flex-wrap gap-2">
-        {step > 0 && <Button variant="outline" onClick={() => store.back()}>Back</Button>}
-        {step < 3 && <Button disabled={!!busy || locked || (step === 2 && (!preview || preview.already_imported))}
-          onClick={() => void store.continue()}>{busy === "preview" ? "Loading preview…" : "Continue"}</Button>}
-        {step === 3 && preview && <Button disabled={!!busy || locked || preview.already_imported || !selected.length}
-          onClick={() => void store.commit()}>{busy === "commit" ? "Importing…" : "Import selected rows"}</Button>}
+         {step > 0 && <Button variant="outline" className="min-h-11" onClick={() => store.back()}>Back</Button>}
+         {step < 3 && <Button className="min-h-11" disabled={!!busy || locked || (step === 2 && (!preview || preview.already_imported))}
+           onClick={() => void store.continue()}>{busy === "preview" ? "Loading preview…" : "Continue"}</Button>}
+          {step === 3 && preview && <Button className="min-h-11 whitespace-normal" disabled={!!busy || locked || preview.already_imported || !selected.length}
+           onClick={() => void store.commit()}>{busy === "commit" ? "Importing…" : preview.adapter === "paypal" ? "Import all groups atomically" : "Import selected rows"}</Button>}
       </div>
     </section>
+    {step === 0 && <AccountRules accounts={state.accounts} listState={state.accountList} suggestedAccountId={setup.adapter === "generic" ? setup.accountId : null} />}
   </div>
 }

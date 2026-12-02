@@ -8,11 +8,11 @@ const api = createApiClient()
 type SourceState =
   | { status: "idle" | "loading" }
   | { status: "failed"; message: string }
-  | { status: "ready"; source: TransactionSource }
+  | { status: "ready"; source: Omit<TransactionSource, "transaction_id"> }
 
-export function OriginalSourceRow({ row }: {
-  row: Pick<Transaction, "id" | "import_id" | "source_row" | "account">
-}) {
+type SourceRef = Pick<Transaction, "account"> & Partial<Pick<Transaction, "id" | "import_id" | "source_row">>
+
+export function OriginalSourceRow({ row }: { row: SourceRef }) {
   const [state, setState] = useState<SourceState>({ status: "idle" })
   const generation = useRef(0)
   useEffect(() => () => { generation.current += 1 }, [])
@@ -21,13 +21,16 @@ export function OriginalSourceRow({ row }: {
     const request = ++generation.current
     setState({ status: "loading" })
     try {
-      const result = await api.transactionSource(row.id)
+      const result = row.id !== undefined ? await api.transactionSource(row.id)
+        : row.import_id !== undefined && row.source_row !== undefined
+          ? await api.importSource(row.import_id, row.source_row) : null
+      if (result === null) throw new Error("A source row needs a transaction or an import row.")
       if (generation.current !== request) return
       if (result.status === "ok") {
         if (
-          result.value.transaction_id !== row.id ||
-          result.value.import_id !== row.import_id ||
-          result.value.source_row !== row.source_row ||
+          ("transaction_id" in result.value && result.value.transaction_id !== row.id) ||
+          (row.import_id !== undefined && result.value.import_id !== row.import_id) ||
+          (row.source_row !== undefined && result.value.source_row !== row.source_row) ||
           result.value.account !== row.account
         ) {
           setState({

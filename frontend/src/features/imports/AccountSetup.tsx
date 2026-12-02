@@ -10,6 +10,7 @@ export function AccountSetup({ locked }: { locked: boolean }) {
   const account = useRef<HTMLSelectElement>(null)
   const name = useRef<HTMLInputElement>(null)
   const focusReturn = useControlFocus()
+  const availableAccounts = state.accounts.filter(item => item.account_type === (state.setup.adapter === "paypal" ? "paypal" : "regular"))
   useLayoutEffect(() => {
     const active = document.activeElement === document.body ? null : document.activeElement
     const destination = focusReturn.current.take(active, origin => origin instanceof HTMLElement && origin.isConnected)
@@ -26,11 +27,15 @@ export function AccountSetup({ locked }: { locked: boolean }) {
         disabled={locked} value={state.setup.accountId ?? ""}
         onChange={event => store.setAccount(event.target.value ? Number(event.target.value) : null)}>
         <option value="">Select an account</option>
-        {state.accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+         {availableAccounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
       </select>
     </div>
     {state.accountList === "loading" && <p role="status">Loading accounts…</p>}
-    {state.accountList === "ready" && !state.accounts.length && <p>No accounts yet. Create an account to use for imports.</p>}
+      {state.accountList === "ready" && !availableAccounts.length && <p>
+        {state.setup.adapter === "paypal"
+          ? "No PayPal accounts yet. Create one for this import format."
+          : "No accounts yet. Create an account to use for imports."}
+      </p>}
     {state.accountList === "error" && <div className="space-y-2">
       <p role="alert">Accounts could not be loaded. Your file and mapping are unchanged.</p>
       <Button variant="outline" className="min-h-11 whitespace-normal border-foreground/60 dark:border-foreground/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground focus-visible:outline-offset-2 focus-visible:ring-0" onClick={() => void store.loadAccounts()}>Retry loading accounts</Button>
@@ -41,11 +46,16 @@ export function AccountSetup({ locked }: { locked: boolean }) {
       <Label htmlFor="new-account-name">New account name</Label>
       <Input ref={name} id="new-account-name" className="min-h-11 border-foreground/60 dark:border-foreground/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground focus-visible:outline-offset-2 focus-visible:ring-0" maxLength={100} disabled={locked || !!state.creation}
         value={state.accountName} onChange={event => store.setAccountName(event.target.value)} />
-      <p className="text-sm text-muted-foreground">Creating an account saves it immediately, even if you leave without importing.</p>
+      <p className="text-sm text-muted-foreground">{state.setup.adapter === "paypal"
+        ? "This creates a dedicated PayPal account and saves it immediately, even if you leave without importing."
+        : "Creating an account saves it immediately, even if you leave without importing."}</p>
       <Button variant="outline" className="min-h-11 whitespace-normal border-foreground/60 dark:border-foreground/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground focus-visible:outline-offset-2 focus-visible:ring-0" disabled={locked || !!state.creation}
-        onClick={event => { beginFocusReturn(event.currentTarget, "account"); void store.createAccount() }}>Create account</Button>
+          onClick={event => { beginFocusReturn(event.currentTarget, "account"); void store.createAccount() }}>
+        {state.setup.adapter === "paypal" ? "Create PayPal account" : "Create account"}
+      </Button>
     </div>}
-    {state.existingAccount && <Button variant="outline" className="min-h-11 whitespace-normal border-foreground/60 dark:border-foreground/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground focus-visible:outline-offset-2 focus-visible:ring-0" disabled={locked}
-      onClick={event => { beginFocusReturn(event.currentTarget, "account"); store.selectExistingAccount() }}>Select existing account</Button>}
+     {state.existingAccount && state.existingAccount.account_type === (state.setup.adapter === "paypal" ? "paypal" : "regular") &&
+       <Button variant="outline" className="min-h-11 whitespace-normal border-foreground/60 dark:border-foreground/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground focus-visible:outline-offset-2 focus-visible:ring-0" disabled={locked}
+         onClick={event => { beginFocusReturn(event.currentTarget, "account"); store.selectExistingAccount() }}>Select existing account</Button>}
   </div>
 }

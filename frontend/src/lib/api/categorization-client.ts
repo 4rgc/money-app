@@ -1,4 +1,4 @@
-import { ContractError, integer, positiveId } from "./contract.ts"
+import { array, ContractError, integer, object, oneOf, positiveId, text } from "./contract.ts"
 import { parsePurchaseReceipt, parsePurchaseState, parseReviewTransactions, validatePurchaseSave, validateReviewTransactionQuery, type PurchaseSave } from "./review-transactions.ts"
 import {
   canonicalCategories,
@@ -12,6 +12,7 @@ import {
   validateApprovalRequest,
 } from "./categorization.ts"
 import type { ApiResult } from "./transport.ts"
+import type { TypeRulePreview, TypeRuleUpdate } from "./categorization.ts"
 
 type Requests = {
   get: <T>(path: string, parse: (value: unknown) => T) => Promise<ApiResult<T>>
@@ -122,6 +123,31 @@ export function createCategorizationClient({ get, post }: Requests) {
       requireContext(source, sampleFingerprint)
       return get(`/api/categorization/rules?source=${source}`, parseRules)
     },
+    transactionTypeRules: () => get("/api/transaction-type-rules", value => {
+      const rows = array(object(value).rules, raw => {
+        const rule = object(raw)
+        if (rule.match_scope !== "exact" && rule.match_scope !== "branches") throw new ContractError()
+        const match_scope: "exact" | "branches" = rule.match_scope
+        const active = integer(rule.active)
+        if (active !== 0 && active !== 1) throw new ContractError()
+        return {
+          id: positiveId(rule.id), description: text(rule.description),
+          account_scope: text(rule.account_scope), institution_scope: text(rule.institution_scope),
+          source_type_scope: rule.source_type_scope === undefined ? "" : text(rule.source_type_scope),
+          country_scope: rule.country_scope === undefined ? "" : text(rule.country_scope),
+          direction_scope: rule.direction_scope === undefined ? "" : text(rule.direction_scope),
+          kind: oneOf(rule.kind, ["unreviewed", "expense", "income", "transfer", "paypal_transfer", "investment", "contribution"] as const),
+          active: active as 0 | 1, revision: positiveId(rule.revision),
+          match_scope,
+        }
+      })
+      if (new Set(rows.map(rule => rule.id)).size !== rows.length) throw new ContractError()
+      return rows
+    }),
+    previewTransactionTypeRule: (payload: Record<string, unknown>) =>
+      typeRuleChange(post, "/api/transaction-type-rules/preview", payload, false) as unknown as Promise<ApiResult<TypeRulePreview>>,
+    updateTransactionTypeRule: (payload: Record<string, unknown>) =>
+      typeRuleChange(post, "/api/transaction-type-rules/update", payload, true) as unknown as Promise<ApiResult<TypeRuleUpdate>>,
     previewRuleChange: (
       payload: Record<string, unknown>,
       sampleFingerprint?: string
@@ -145,6 +171,41 @@ export function createCategorizationClient({ get, post }: Requests) {
       )
     },
   }
+}
+
+function typeRuleChange(
+  post: Requests["post"],
+  path: string,
+  payload: Record<string, unknown>,
+  update: boolean,
+) {
+  const allowed = ["rule_id", "revision", "action", "kind", ...(update ? ["preview_token"] : [])]
+  if (Object.keys(payload).some(key => !allowed.includes(key)) ||
+      !Number.isSafeInteger(payload.rule_id) || Number(payload.rule_id) < 1 ||
+      !Number.isSafeInteger(payload.revision) || Number(payload.revision) < 1 ||
+      !["update_type", "disable"].includes(String(payload.action)) ||
+       (payload.action === "update_type" && !["unreviewed", "expense", "income", "transfer", "paypal_transfer", "investment", "contribution"].includes(String(payload.kind))) ||
+      (payload.action === "disable" && "kind" in payload) ||
+      (update && (typeof payload.preview_token !== "string" || !payload.preview_token))) {
+    throw new Error("Invalid transaction type rule change.")
+  }
+  return post(path, value => {
+    const item = object(value), action = payload.action as "update_type" | "disable"
+    const ruleId = positiveId(item.rule_id), revision = positiveId(item.revision)
+    if (ruleId !== payload.rule_id || (update ? revision !== Number(payload.revision) + 1 : revision !== Number(payload.revision)) ||
+        item.action !== action ||
+        (action === "update_type" && (item.kind !== payload.kind || item.kind === undefined)) ||
+        (action === "disable" && item.kind !== undefined)) throw new ContractError()
+    if (!update) {
+      const impacts = object(item.impacts)
+      if (typeof item.preview_token !== "string" || !item.preview_token) throw new ContractError()
+      return { rule_id: ruleId, revision, action, ...(item.kind === undefined ? {} : { kind: oneOf(item.kind, ["unreviewed", "expense", "income", "transfer", "paypal_transfer", "investment", "contribution"] as const) }), preview_token: item.preview_token,
+        impacts: { pending: integer(impacts.pending), derived: integer(impacts.derived), protected: integer(impacts.protected) } }
+    }
+    const active = integer(item.active)
+    if (active !== (action === "disable" ? 0 : 1)) throw new ContractError()
+    return { rule_id: ruleId, revision, action, ...(item.kind === undefined ? {} : { kind: oneOf(item.kind, ["unreviewed", "expense", "income", "transfer", "paypal_transfer", "investment", "contribution"] as const) }), active }
+  }, payload)
 }
 
 function requireContext(source: unknown, sampleFingerprint?: string): void {

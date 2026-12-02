@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { getScrollRegionMaxHeight, updateScrollRegionStyles } from "./scrollRegion"
+import { getRenderedScale } from "./viewportGeometry"
 import "./ScrollRegion.css"
 
 type ScrollRegionProps = {
@@ -34,7 +35,7 @@ export function ScrollRegion({
       frame = requestAnimationFrame(() => {
         const visual = window.visualViewport
         const viewportHeight = visual?.height ?? window.innerHeight
-        const zoom = Number(getComputedStyle(document.documentElement).zoom) || 1
+        const zoom = getRenderedScale(region)
         const maximum = getScrollRegionMaxHeight({
           top: region.getBoundingClientRect().top,
           viewportHeight,
@@ -54,19 +55,22 @@ export function ScrollRegion({
       })
     }
 
-    const parent = region.parentElement
-    const resizeObserver = new ResizeObserver(() => {
-      if (!ownLayoutChange) update()
+    const mutationObserver = new MutationObserver(update)
+    mutationObserver.observe(region, {
+      childList: true, subtree: true, characterData: true,
     })
-    resizeObserver.observe(region)
-    if (parent) resizeObserver.observe(parent)
-    const mutationObserver = parent
-      ? new MutationObserver((records) => {
-        if (records.some((record) => record.target !== region || record.type !== "attributes"))
-          update()
-      })
-      : undefined
-    mutationObserver?.observe(parent!, { childList: true, subtree: true, attributes: true })
+    const onRootStyleChange = () => {
+      const wasAtDocumentBottom =
+        window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1
+      update()
+      if (wasAtDocumentBottom) requestAnimationFrame(() => requestAnimationFrame(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight)
+      }))
+    }
+    const rootStyleObserver = new MutationObserver(onRootStyleChange)
+    rootStyleObserver.observe(document.documentElement, {
+      attributes: true, attributeFilter: ["style"],
+    })
 
     const onScroll = (event: Event) => {
       const target = event.target
@@ -83,8 +87,8 @@ export function ScrollRegion({
     return () => {
       cancelAnimationFrame(frame)
       cancelAnimationFrame(ownLayoutFrame)
-      resizeObserver.disconnect()
       mutationObserver?.disconnect()
+      rootStyleObserver.disconnect()
       window.removeEventListener("resize", update)
       window.removeEventListener("scroll", onScroll, true)
       window.visualViewport?.removeEventListener("resize", update)
@@ -99,6 +103,13 @@ export function ScrollRegion({
       aria-label={label}
       tabIndex={0}
       data-scroll-region
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
+        if (event.key === "Home" || event.key === "End") {
+          event.preventDefault()
+          event.currentTarget.scrollTop = event.key === "Home" ? 0 : event.currentTarget.scrollHeight
+        }
+      }}
       className={["min-w-0 overflow-auto p-1 focus-visible:outline-2 focus-visible:outline-foreground", className]
         .filter(Boolean)
         .join(" ")}

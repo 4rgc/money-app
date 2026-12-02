@@ -2,7 +2,7 @@
 import sqlite3
 
 
-CURRENT_SCHEMA_VERSION = 7
+CURRENT_SCHEMA_VERSION = 15
 
 
 _FOUNDATION_TABLES = (
@@ -316,6 +316,158 @@ def _migrate_accounts(db):
         END''')
 
 
+def _migrate_transfers(db):
+    columns = {row[1] for row in db.execute('PRAGMA table_info(transactions)')}
+    if 'transfer_intent' not in columns:
+        db.execute('ALTER TABLE transactions ADD COLUMN transfer_intent INTEGER NOT NULL DEFAULT 0 CHECK(transfer_intent IN (0,1))')
+    db.execute('''CREATE TABLE IF NOT EXISTS transfer_pairs (
+        id INTEGER PRIMARY KEY,
+        debit_transaction_id INTEGER NOT NULL UNIQUE REFERENCES transactions(id),
+        credit_transaction_id INTEGER NOT NULL UNIQUE REFERENCES transactions(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CHECK(debit_transaction_id != credit_transaction_id))''')
+    db.execute('''CREATE TABLE IF NOT EXISTS confirmed_transaction_type_rules (
+        id INTEGER PRIMARY KEY,
+        description TEXT NOT NULL,
+        account_scope TEXT NOT NULL DEFAULT '',
+        institution_scope TEXT NOT NULL DEFAULT '',
+        country_scope TEXT NOT NULL DEFAULT '' CHECK(country_scope IN ('','CA','JP')),
+        kind TEXT NOT NULL CHECK(kind IN ('expense','income','transfer','investment','contribution')),
+        active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+        revision INTEGER NOT NULL DEFAULT 1,
+        match_scope TEXT NOT NULL DEFAULT 'exact' CHECK(match_scope IN ('exact','branches')),
+        source_type_scope TEXT NOT NULL DEFAULT '',
+        direction_scope TEXT NOT NULL DEFAULT '' CHECK(direction_scope IN ('','outflow','inflow','zero')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(description,account_scope,institution_scope,country_scope,match_scope,
+               source_type_scope,direction_scope))''')
+    transaction_columns = {row[1] for row in db.execute('PRAGMA table_info(transactions)')}
+    for name, declaration in (
+        ('type_rule_id', 'INTEGER REFERENCES confirmed_transaction_type_rules(id)'),
+        ('type_rule_revision', 'INTEGER NOT NULL DEFAULT 0'),
+        ('type_rule_baseline_kind', "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if name not in transaction_columns:
+            db.execute(f'ALTER TABLE transactions ADD COLUMN {name} {declaration}')
+    db.execute('''CREATE TRIGGER IF NOT EXISTS transfer_pair_insert_guard
+        BEFORE INSERT ON transfer_pairs BEGIN
+        SELECT RAISE(ABORT,'Transfer leg is already paired') WHERE
+          EXISTS (SELECT 1 FROM transfer_pairs p WHERE
+            p.debit_transaction_id IN (NEW.debit_transaction_id,NEW.credit_transaction_id)
+            OR p.credit_transaction_id IN (NEW.debit_transaction_id,NEW.credit_transaction_id));
+        SELECT RAISE(ABORT,'Invalid transfer pair') WHERE NOT EXISTS (
+          SELECT 1 FROM transactions d JOIN transactions c
+          ON d.id=NEW.debit_transaction_id AND c.id=NEW.credit_transaction_id
+          WHERE d.transfer_intent=1 AND c.transfer_intent=1
+          AND d.kind='expense' AND c.kind='expense'
+          AND d.amount_cents < 0 AND c.amount_cents > 0
+          AND d.amount_cents = -c.amount_cents
+          AND d.account_id != c.account_id);
+        END''')
+    db.execute('''CREATE TRIGGER IF NOT EXISTS transfer_pair_update_guard
+        BEFORE UPDATE ON transfer_pairs BEGIN
+        SELECT RAISE(ABORT,'Transfer pairs are immutable') ;
+        END''')
+
+
+def _migrate_paypal(db):
+    account_columns = {row[1] for row in db.execute('PRAGMA table_info(accounts)')}
+    if 'account_type' not in account_columns:
+        db.execute("""ALTER TABLE accounts ADD COLUMN account_type TEXT NOT NULL
+            DEFAULT 'regular' CHECK(account_type IN ('regular','paypal'))""")
+    receipt_columns = {row[1] for row in db.execute('PRAGMA table_info(account_creation_receipts)')}
+    if 'account_type' not in receipt_columns:
+        db.execute("""ALTER TABLE account_creation_receipts ADD COLUMN account_type TEXT NOT NULL
+            DEFAULT 'regular' CHECK(account_type IN ('regular','paypal'))""")
+    transaction_columns = {row[1] for row in db.execute('PRAGMA table_info(transactions)')}
+    if 'paypal_transfer_intent' not in transaction_columns:
+        db.execute('''ALTER TABLE transactions ADD COLUMN paypal_transfer_intent INTEGER
+            NOT NULL DEFAULT 0 CHECK(paypal_transfer_intent IN (0,1))''')
+    db.execute('''CREATE TABLE IF NOT EXISTS paypal_groups (
+        id TEXT PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts(id),
+        date TEXT NOT NULL, time TEXT NOT NULL, timezone TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('resolved','unresolved')),
+        kind TEXT NOT NULL CHECK(kind IN ('purchase','refund','funding','bookkeeping','unresolved')),
+        reason TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        amount_cents INTEGER,
+        description TEXT NOT NULL DEFAULT '',
+        revision INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
+    db.execute('''CREATE INDEX IF NOT EXISTS paypal_groups_status_date
+        ON paypal_groups(status,date,id)''')
+    db.execute('''CREATE TRIGGER IF NOT EXISTS accounts_type_immutable
+        BEFORE UPDATE OF account_type ON accounts BEGIN
+        SELECT RAISE(ABORT,'Account type is immutable'); END''')
+    db.execute('''CREATE TABLE IF NOT EXISTS paypal_group_evidence (
+        group_id TEXT NOT NULL REFERENCES paypal_groups(id) ON DELETE CASCADE,
+        import_id INTEGER NOT NULL REFERENCES imports(id),
+        source_row INTEGER NOT NULL,
+        PRIMARY KEY(group_id,import_id,source_row))''')
+    db.execute('''CREATE TABLE IF NOT EXISTS paypal_events (
+        group_id TEXT NOT NULL REFERENCES paypal_groups(id) ON DELETE CASCADE,
+        event_key TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('purchase','refund','funding','bookkeeping')),
+        amount_cents INTEGER,
+        description TEXT NOT NULL DEFAULT '',
+        date TEXT NOT NULL,
+        transaction_id INTEGER REFERENCES transactions(id),
+        settlement_eligible INTEGER NOT NULL DEFAULT 0 CHECK(settlement_eligible IN (0,1)),
+        PRIMARY KEY(group_id,event_key))''')
+    db.execute('''CREATE TABLE IF NOT EXISTS paypal_funding_matches (
+        id INTEGER PRIMARY KEY,
+        event_group_id TEXT NOT NULL,
+        event_key TEXT NOT NULL,
+        transaction_id INTEGER NOT NULL UNIQUE REFERENCES transactions(id),
+        day_distance INTEGER NOT NULL CHECK(day_distance BETWEEN 0 AND 7),
+        UNIQUE(event_group_id,event_key),
+        FOREIGN KEY(event_group_id,event_key) REFERENCES paypal_events(group_id,event_key)
+    )''')
+    db.execute('''CREATE TABLE IF NOT EXISTS paypal_group_problems (
+        group_id TEXT PRIMARY KEY REFERENCES paypal_groups(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL DEFAULT 1,
+        reason TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
+    _migrate_paypal_transfer_type(db)
+
+
+def _migrate_paypal_transfer_type(db):
+    """Allow confirmed transaction-type rules to remember bank PayPal transfers."""
+    db.execute('''CREATE TABLE confirmed_transaction_type_rules_next (
+        id INTEGER PRIMARY KEY,
+        description TEXT NOT NULL,
+        account_scope TEXT NOT NULL DEFAULT '',
+        institution_scope TEXT NOT NULL DEFAULT '',
+        country_scope TEXT NOT NULL DEFAULT '' CHECK(country_scope IN ('','CA','JP')),
+        kind TEXT NOT NULL CHECK(kind IN (
+            'expense','income','transfer','paypal_transfer','investment','contribution')),
+        active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+        revision INTEGER NOT NULL DEFAULT 1,
+        match_scope TEXT NOT NULL DEFAULT 'exact' CHECK(match_scope IN ('exact','branches')),
+        source_type_scope TEXT NOT NULL DEFAULT '',
+        direction_scope TEXT NOT NULL DEFAULT '' CHECK(direction_scope IN ('','outflow','inflow','zero')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(description,account_scope,institution_scope,country_scope,match_scope,
+               source_type_scope,direction_scope))''')
+    db.execute('''INSERT INTO confirmed_transaction_type_rules_next
+        (id,description,account_scope,institution_scope,country_scope,kind,active,revision,
+         match_scope,source_type_scope,direction_scope,created_at)
+        SELECT id,description,account_scope,institution_scope,country_scope,kind,active,revision,
+               match_scope,source_type_scope,direction_scope,created_at
+        FROM confirmed_transaction_type_rules''')
+    db.execute('DROP TABLE confirmed_transaction_type_rules')
+    db.execute('ALTER TABLE confirmed_transaction_type_rules_next '
+               'RENAME TO confirmed_transaction_type_rules')
+
+
+def _validate_foreign_keys(db):
+    violations = db.execute('PRAGMA foreign_key_check').fetchall()
+    if violations:
+        raise sqlite3.DatabaseError('PayPal transfer type-rule migration broke references.')
+
+
 def migrate(db):
     """Upgrade an empty or legacy ledger in ordered, atomic steps."""
     version = db.execute('PRAGMA user_version').fetchone()[0]
@@ -356,6 +508,61 @@ def migrate(db):
     if version == 6:
         _apply(db, (), 7, _migrate_accounts)
         version = 7
+
+    if version == 7:
+        _apply(db, (), 8, _migrate_transfers)
+        version = 8
+
+    if version == 8:
+        foreign_keys = db.execute('PRAGMA foreign_keys').fetchone()[0]
+        if foreign_keys:
+            db.execute('PRAGMA foreign_keys=OFF')
+        try:
+            _apply(db, (), 9,
+                   lambda conn: (_migrate_paypal(conn), _validate_foreign_keys(conn)))
+        finally:
+            if foreign_keys:
+                db.execute('PRAGMA foreign_keys=ON')
+        version = 9
+
+    if version == 9:
+        from money.planning import migrate_planning
+        _apply(db, (), 10, migrate_planning)
+        version = 10
+
+    if version == 10:
+        from money.recurring import migrate_recurring_history
+        _apply(db, (), 11, migrate_recurring_history)
+        version = 11
+
+    if version == 11:
+        from money.rule_lifecycle import migrate as migrate_rule_lifecycle
+        foreign_keys = db.execute('PRAGMA foreign_keys').fetchone()[0]
+        if foreign_keys:
+            db.execute('PRAGMA foreign_keys=OFF')
+        try:
+            _apply(db, (), 12, lambda conn: (
+                migrate_rule_lifecycle(conn), _validate_foreign_keys(conn)))
+        finally:
+            if foreign_keys:
+                db.execute('PRAGMA foreign_keys=ON')
+        version = 12
+
+    if version == 12:
+        from money.paypal_reprocessing import migrate as migrate_paypal_reprocessing
+        _apply(db, (), 13, migrate_paypal_reprocessing)
+        version = 13
+
+    if version == 13:
+        from money.currency_storage import migrate as migrate_currency
+        _apply(db, (), 14, lambda conn: (
+            migrate_currency(conn), _validate_foreign_keys(conn)))
+        version = 14
+
+    if version == 14:
+        from money.currency_storage import migrate_holidays
+        _apply(db, (), 15, migrate_holidays)
+        version = 15
 
     if version != CURRENT_SCHEMA_VERSION:
         raise sqlite3.DatabaseError('Database schema migration did not reach the current version.')

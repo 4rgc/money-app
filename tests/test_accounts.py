@@ -229,7 +229,8 @@ class AccountServiceTests(unittest.TestCase):
         token = 'a' * 32
         result = self.ledger.create_account('  Fictional Card  ', token)
         self.assertEqual(result, {'status': 'created',
-                                 'account': {'id': 1, 'name': 'Fictional Card'}, 'operation_id': token})
+                                 'account': {'id': 1, 'name': 'Fictional Card',
+                                             'account_type': 'regular'}, 'operation_id': token})
         self.assertEqual(self.ledger.account_creation(token),
                          {'operation_id': token, 'account': result['account']})
         self.assertEqual(self.ledger.account_creation('b' * 32),

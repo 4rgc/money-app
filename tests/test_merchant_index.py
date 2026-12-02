@@ -165,6 +165,18 @@ class MerchantIndexTests(unittest.TestCase):
         active = self.build('active.sqlite', version='release-one')
         ledger_path = self.folder / 'ledger.sqlite'
         ledger = Ledger(ledger_path)
+        source = 'Date,Description,Amount\n2026-01-01,Fictional Corner shop,-12.34\n'
+        preview = ledger.preview(source, 'fictional-card', {})
+        ledger.commit(preview['token'], [0])
+        row = ledger.transactions()[0]
+        ledger.update(row['id'], {
+            'kind': 'expense', 'category': 'Dining', 'irregular': False, 'group_name': ''})
+        original_imports = [tuple(row) for row in ledger.db.execute(
+            'SELECT * FROM imports ORDER BY id')]
+        original_transactions = [tuple(row) for row in ledger.db.execute(
+            'SELECT * FROM transactions ORDER BY id')]
+        original_decisions = [tuple(row) for row in ledger.db.execute(
+            'SELECT * FROM classification_decisions ORDER BY transaction_id')]
         with ledger.db:
             user_id = ledger.db.execute(
                 "INSERT INTO user_merchants(canonical_name,country) VALUES('Corner shop','CA')"
@@ -189,6 +201,13 @@ class MerchantIndexTests(unittest.TestCase):
         self.assertEqual(ledger.db.execute('SELECT canonical_name FROM user_merchants').fetchone()[0],
                          'Corner shop')
         self.assertEqual(ledger.db.execute('SELECT count(*) FROM merchant_rules').fetchone()[0], 1)
+        self.assertEqual([tuple(row) for row in ledger.db.execute(
+            'SELECT * FROM imports ORDER BY id')], original_imports)
+        self.assertEqual([tuple(row) for row in ledger.db.execute(
+            'SELECT * FROM transactions ORDER BY id')], original_transactions)
+        self.assertEqual([tuple(row) for row in ledger.db.execute(
+            'SELECT * FROM classification_decisions ORDER BY transaction_id')], original_decisions)
+        self.assertEqual(ledger.transactions()[0]['amount_cents'], -1234)
         ledger.db.close()
 
     def test_invalid_staging_does_not_replace_active(self):

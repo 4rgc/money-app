@@ -146,7 +146,9 @@ class SchemaMigrationTests(unittest.TestCase):
                 'id': 1, 'import_id': 1, 'source_row': 2, 'account': 'Amex',
                 'date': '2026-01-01', 'description': 'Restaurant',
                 'amount_cents': -4255, 'category': 'Dining', 'kind': 'expense',
-                'irregular': 1, 'group_name': 'Japan trip',
+                'irregular': True, 'group_name': 'Japan trip',
+                'review_version': 0, 'transaction_type': 'expense',
+                'transfer_status': None, 'paired_transaction_id': None,
             }
             expected_source = 'Date,Description,Amount\n2026-01-01,Restaurant,-42.55\n'
 
@@ -295,11 +297,15 @@ class AccountingTests(unittest.TestCase):
             'kind': 'transfer', 'category': 'Uncategorized', 'irregular': False, 'group_name': '',
         })
         updated = next(row for row in self.l.transactions() if row['description'] == 'Shop')
-        self.assertEqual((updated['amount_cents'], updated['kind']), (-1250, 'transfer'))
+        self.assertEqual((updated['amount_cents'], updated['kind'],
+                          updated['transaction_type'], updated['transfer_status']),
+                         (-1250, 'expense', 'transfer', 'unpaired'))
         self.assertEqual(self.l.db.execute('SELECT review_version FROM transactions WHERE id=?',
-                                           (rows['Shop']['id'],)).fetchone()[0], 1)
+                                           (rows['Shop']['id'],)).fetchone()[0],
+                         updated['review_version'])
+        self.assertGreaterEqual(updated['review_version'], 1)
 
-    def test_regular_totals_exclude_trips_transfers_trades_and_unreviewed(self):
+    def test_regular_totals_include_unpaired_transfers_and_exclude_trips_trades_unreviewed(self):
         self.add('Date,Description,Amount\n2026-01-01,Grocer,-100\n2026-01-02,Japan food,-200\n2026-01-03,Card payment,-400\n2026-01-04,ETF,-500\n2026-01-05,Unknown,-600\n')
         values = {'Grocer': ('expense', False), 'Japan food': ('expense', True),
                   'Card payment': ('transfer', False), 'ETF': ('investment', False),
@@ -308,8 +314,8 @@ class AccountingTests(unittest.TestCase):
             if row['description'] in values:
                 kind, irregular = values[row['description']]
                 self.l.update(row['id'], dict(kind=kind, irregular=irregular, category='Food', group_name=''))
-        self.assertEqual(self.l.summary('2026-01')['total_cents'], 10000)
-        self.assertEqual(self.l.summary('2026-01', True)['total_cents'], 30000)
+        self.assertEqual(self.l.summary('2026-01')['total_cents'], 50000)
+        self.assertEqual(self.l.summary('2026-01', True)['total_cents'], 70000)
         self.assertEqual(self.l.summary('2026-01')['unreviewed_count'], 1)
         self.assertEqual(self.l.summary('2026-02')['total_cents'], 0)
 

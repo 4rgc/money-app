@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -5,7 +6,7 @@ import type { CategorizationGroup } from "@/lib/api/categorization"
 import { ReviewDetail } from "./ReviewDetail"
 import { ReviewQueue } from "./ReviewQueue"
 import { NewerChoices } from "./NewerChoices"
-import { needsDecision, type ReviewEdit } from "./model"
+import { defaultReviewEdit, needsDecision, type ReviewEdit } from "./model"
 import { useCategorizationJob } from "./useCategorizationJob"
 import { useReviewApproval } from "./useReviewApproval"
 import { useReviewResource } from "./useReviewResource"
@@ -13,8 +14,22 @@ import { useReviewSession } from "./session"
 import { useReviewFocus } from "./useReviewFocus"
 import { PurchaseSaveStatus } from "./PurchaseSaveStatus"
 import { usePurchaseFocus } from "./usePurchaseFocus"
+import { TransferQueue } from "./TransferQueue"
+import { transferStore } from "./transfer-store"
+import { ledgerWriteBusy } from "@/lib/state/ledger-write-lock"
+import { PayPalGroupInspector } from "./PayPalGroupInspector"
+import { CurrencyMatchingQueue } from "./matching"
+import { requestedFilter, requestedPurchase } from "./matching/hash"
+import { currencyMatchStore } from "./matching/store"
 
 export function ReviewScreen() {
+  const [queue, setQueue] = useState<"transactions" | "transfers" | "purchases">(() =>
+    requestedPurchase() || requestedFilter() || currencyMatchStore.getSnapshot().current ? "purchases" : "transactions")
+  useEffect(() => {
+    const sync = () => { if (requestedPurchase() || requestedFilter()) setQueue("purchases") }
+    window.addEventListener("hashchange", sync)
+    return () => window.removeEventListener("hashchange", sync)
+  }, [])
   const resource = useReviewResource()
   const session = useReviewSession()
   const approval = useReviewApproval(resource)
@@ -28,6 +43,7 @@ export function ReviewScreen() {
   const { pending, uncertain, submit, reconcile } = approval
   const purchaseLocked = source === "ledger" && !!resource.purchaseState.operation
   usePurchaseFocus(resource.purchaseState, key)
+  useEffect(() => { if (source === "ledger") void transferStore.load() }, [source])
   const localEdits = session.edits[key] ?? {}
   const selection = session.selections[key] ?? {}
   const selectedCount = Object.keys(selection).length
@@ -39,6 +55,10 @@ export function ReviewScreen() {
   })
   const confirm = (items: CategorizationGroup[]) => {
     if (pending || uncertain || purchaseLocked) return
+    if (source === "ledger" && ledgerWriteBusy()) {
+      setError("A Transfer category save or another ledger write is unresolved. Open its owning view and finish or reload saved state before confirming another group.")
+      return
+    }
     void confirmWithFocus(items.map(group => group.id), () => submit(items, approval))
   }
   const reconcileWithFocus = () => {
@@ -46,33 +66,21 @@ export function ReviewScreen() {
     void confirmWithFocus(ids, reconcile)
   }
   const currentEdit: ReviewEdit = selected
-    ? localEdits[selected.id] ?? {
-        category: selected.proposed_category ?? "",
-        kind: selected.proposed_kind ?? selected.kind ?? "",
-        revision: selected.revision,
-        generation: 0,
-      }
+    ? localEdits[selected.id] ?? defaultReviewEdit(selected)
     : { category: "", kind: "", revision: 0, generation: 0 }
 
   const editGroup = (groupId: string, patch: Partial<ReviewEdit>) => {
     const group = groups.find((candidate) => candidate.id === groupId)
     if (!group) return
-    const previous = localEdits[groupId] ?? {
-      category: group.proposed_category ?? "",
-      kind: group.proposed_kind ?? group.kind ?? "",
-      revision: group.revision,
-      generation: 0,
-    }
+    const previous = localEdits[groupId] ?? defaultReviewEdit(group)
     const next = { ...previous, ...patch, generation: previous.generation + 1 }
+    if (patch.kind === "transfer" && !previous.categoryExplicit)
+      next.category = "Other"
+    if (patch.category !== undefined) next.categoryExplicit = true
     session.setEdit(key, groupId, next)
     if (needsDecision(source, next)) session.setSelection(key, groupId, null)
   }
-  const getEdit = (group: CategorizationGroup): ReviewEdit => localEdits[group.id] ?? {
-    category: group.proposed_category ?? "",
-    kind: group.proposed_kind ?? group.kind ?? "",
-    revision: group.revision,
-    generation: 0,
-  }
+  const getEdit = (group: CategorizationGroup): ReviewEdit => localEdits[group.id] ?? defaultReviewEdit(group)
   const selectable = (group: CategorizationGroup) => !needsDecision(source, getEdit(group))
 
   const toggleSelection = (group: CategorizationGroup, checked: boolean) => {
@@ -110,8 +118,9 @@ export function ReviewScreen() {
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      <PayPalGroupInspector />
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <p className="text-sm text-muted-foreground">Review proposals locally; nothing is confirmed until you choose an action.</p>
+        {queue === "transactions" && <p className="text-sm text-muted-foreground">Review proposals locally; nothing is confirmed until you choose an action.</p>}
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-sm">
             Review source
@@ -122,7 +131,8 @@ export function ReviewScreen() {
               setGroups([])
               setSelectedId("")
               setError("")
-              setFilter("all")
+               setFilter("all")
+               setQueue("transactions")
             }}>
               <SelectTrigger aria-label="Review source" className="w-44"><SelectValue /></SelectTrigger>
               <SelectContent><SelectGroup>
@@ -139,14 +149,14 @@ export function ReviewScreen() {
         </div>
       </div>
 
-      {info && <p className="text-xs text-muted-foreground">
+      {queue === "transactions" && info && <p className="text-xs text-muted-foreground">
         Local model: {info.model || "not configured"}. Running categorization is explicit. Manual review and confirmed rules remain available when the model is offline.
       </p>}
-      <p className="text-xs text-muted-foreground">
+      {queue === "transactions" && <p className="text-xs text-muted-foreground">
         {source === "ledger"
           ? "Matching descriptions are grouped for review; one group can cover multiple transactions."
           : "Matching descriptions are grouped for review; one group can cover multiple sample rows."}
-      </p>
+      </p>}
       {job && <div role="status" className="rounded-md border p-3 text-sm">
         {job.status === "running"
           ? `Categorization ${job.completed ?? 0} of ${job.total} ${job.source === "samples" ? "sample rows" : "transactions"} processed · ${job.proposed ?? 0} groups ready · ${job.exceptions ?? 0} groups need a decision`
@@ -167,6 +177,17 @@ export function ReviewScreen() {
         <AlertDescription>{approval.result}</AlertDescription></Alert>}
       {source === "ledger" && <PurchaseSaveStatus onReload={reload} />}
 
+      <div role="group" aria-label="Review queue" className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap gap-2">
+        <Button variant={queue === "transactions" ? "secondary" : "outline"} aria-pressed={queue === "transactions"} className="min-h-11"
+          onClick={() => setQueue("transactions")}>Transactions</Button>
+        {source === "ledger" && <Button variant={queue === "transfers" ? "secondary" : "outline"} aria-pressed={queue === "transfers"} className="min-h-11"
+          onClick={() => { setQueue("transfers"); void transferStore.load() }}>Transfers</Button>}
+        {source === "ledger" && <Button variant={queue === "purchases" ? "secondary" : "outline"} aria-pressed={queue === "purchases"} className="min-h-11"
+          onClick={() => setQueue("purchases")}>PayPal purchases</Button>}
+      </div>
+      {queue === "purchases" && source === "ledger" ? <CurrencyMatchingQueue />
+        : queue === "transfers" && source === "ledger" ? <TransferQueue /> : <>
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(16rem,0.82fr)_minmax(0,1.18fr)]">
         <ReviewQueue
           groups={groups} total={total} counts={counts} loading={loading} source={source}
@@ -189,6 +210,8 @@ export function ReviewScreen() {
           onConfirm={(group) => confirm([group])}
           onConfirmSelected={() => confirm(selectedGroups)} onReload={reload}
         />
+      </div>
+      </>}
       </div>
       <NewerChoices source={source} choices={session.newerChoices[key] ?? {}} drafts={localEdits}
         onDiscard={(id) => session.discardNewerChoice(key, id)} />

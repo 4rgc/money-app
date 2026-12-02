@@ -1,17 +1,76 @@
 # Frontend rewrite verification
 
+## Separately approved real-data preview activation
+
+The identified preview at **http://127.0.0.1:43119** now serves the frozen
+reconciliation release at schema 13 after the user's explicit backup/activation
+request. Fresh verified backup, staged migration and post-start comparisons
+preserved all prior stored columns/rows and actual/prorated contributions.
+No private import, reprocessing or reconciliation was performed.
+See `docs/paypal-reconciliation-verification.md` for recovery details.
+Refresh old tabs: their earlier workspace identity is invalidated.
+Default cutover and final user acceptance remain open.
+
+## Latest reconciliation checkpoint
+
+The temporary categorized-bank PayPal reconciliation page passes its separate
+section-7 gate: 466 Python/nine JavaScript, 212 frontend units, 240 production
+browser and 37 legacy browser journeys, plus lint/typecheck/build, strict
+OpenSpec, syntax and whitespace. Final fictional keyboard/44px/contrast/
+phone/tablet/desktop/zoom/theme evidence and recovery boundaries:
+`docs/paypal-reconciliation-verification.md`.
+
+That automated gate did not itself authorize private activation; the subsequent
+separate activation is recorded above. It does not close final user acceptance,
+source qualification or default cutover.
+
+## Latest follow-up checkpoint: 2026-11-26
+
+Rules deletion/transaction inspection and PayPal detection, role interpretation
+and retained-evidence reprocessing pass their section-6 gate. Final counts:
+447 Python/nine JavaScript, 204 frontend units, 224 production-asset browser
+journeys and 37 legacy browser journeys. Lint/typecheck/build, strict OpenSpec,
+legacy syntax and whitespace checks pass. Final frozen v4 assets and measured
+keyboard/44px/contrast/phone/zoom/theme evidence are recorded in
+`docs/rules-paypal-followup-verification.md`.
+
+At this historical checkpoint schema 13 was not privately activated; the preview
+still ran its earlier schema-11 release. Tasks 0.12/0.13 and source,
+accuracy and remaining ingestion gates are still open; the earlier counts below
+are historical checkpoints, not claims that those gates were closed.
+
 ## Status — 2026-11-24
 
 All six replacement destinations are connected to the local Python API: Overview, Review, Transactions, Imports, Rules, and Developer tools → Merchant identity evaluation. OpenSpec implementation tasks 0.1–0.11, the Review purchase drill-down (0.14) and individual category corrections (0.15) are complete. Bounded long-list implementation and its final fictional-screenshot sizing review are complete. Task 0.12 remains open for final user usability acceptance and remaining manual checks; task 0.13's default cutover and legacy removal have not been performed.
 
-Tests and screenshots use fictional data. The owned preview at `http://127.0.0.1:43119/` was later populated with production data. The server restarted against its existing private database without restoring or copying it; per-table fingerprints matched before and after. On 2026-11-24, `/tmp/opencode/money-bounded-fixed-dist` was published by atomic index swap while retaining the old entry and assets. The live index and assets byte-match the tested build, the API read returned 200, and table fingerprints remained equal. The preview is not a test fixture. No financial data is in git. The original-evidence API reads already-retained source cells and mapping without a database migration. No financial decision was changed to perform the rewrite.
+### Final transfer verification update
+
+Transfer support is implemented in schema 8 and passed its final fictional-data checks. This update is newer than the checkpoint counts below; those earlier counts are retained as history.
+
+| Final check | Result |
+|---|---|
+| Frontend unit tests | 148 passed |
+| Frontend production-asset browser tests | 140 passed |
+| Python tests | 285 passed |
+| Legacy JavaScript tests | 9 passed |
+| Legacy browser journeys | 37 passed |
+| Frontend lint, typecheck and build | Passed |
+| Tested production assets | `/tmp/opencode/money-transfers-delivery-dist` |
+
+Transfer logs: `/tmp/opencode/money-transfers-delivery-{browser,unit,backend,legacy-browser}.log`. The populated fictional schema 7 migration test preserves old records and totals, reopens the upgraded database, restores its backup, and verifies injected-failure rollback and retry. The transfer verification note records the detailed scope and checks.
+
+OpenSpec progress is 45/65. Task 4.6 is complete; task 4.2 remains open for TFSA contribution identification, although its Transfer portion is delivered. See [transfer verification](transfers-verification.md).
+
+Scoped transfer screenshot review passed on the captured fictional states; actual OS zoom, screen-reader review and whole-app usability acceptance remain pending. This does not close task 0.12 or authorize default cutover. With explicit authorization, the preview at `http://127.0.0.1:43119/` was upgraded from schema 7 to schema 8 on 2026-11-24. The default-ledger server was left untouched. No other private database was upgraded. Any further private-ledger upgrade requires a private backup and separate authorization. Earlier preview/deployment notes below are historical and do not describe the current operational state.
+
+Tests and screenshots use fictional data. The owned preview at `http://127.0.0.1:43119/` was later populated with production data. The server restarted against its existing private database without restoring or copying it; per-table fingerprints matched before and after. On 2026-11-24, `/tmp/opencode/money-bounded-fixed-dist` was published by atomic index swap while retaining the old entry and assets. The live index and assets byte-match that tested build, the API read returned 200, and table fingerprints remained equal. The preview is not a test fixture. The verified full-height build at `/tmp/opencode/money-fullheight-final-dist` is being published with atomic rollback. No financial data is in git. The original-evidence API reads already-retained source cells and mapping without a database migration. No financial decision was changed to perform the rewrite.
 
 ## Verification results
 
 | Check | Result |
 |---|---|
-| Frontend unit/contracts/session checks | 129 passed |
-| Frontend production-asset Chromium journeys | 128 passed |
+| Frontend unit/contracts/session checks | 130 passed |
+| Frontend production-asset Chromium journeys | 130 passed |
 | Python regression/HTTP/security checks | 257 passed, rerun 2026-11-24 |
 | Retained legacy JavaScript checks | 9 passed, rerun 2026-11-24 |
 | Retained legacy Chromium journeys | 37 passed, rerun 2026-11-24 |
@@ -23,9 +82,9 @@ The build reports a non-blocking JavaScript chunk-size warning. Python regressio
 
 ### Bounded long lists
 
-The shared `ScrollRegion` is a focusable native overflow region whose maximum height responds to the visible viewport. It bounds long collections in all six destinations and retained raw-source/mapping disclosures. Headings, filters, pagination and actions stay outside the collection region. The implementation does not virtualize or discard rows, and does not clip the document body. Existing selection and drafts remain in their owning screens; collection scroll position is managed by normal native scrolling.
+The shared `ScrollRegion` is a focusable native overflow region. Long lists use the actual remaining viewport below the region's top edge, less the supplied reserve. Offscreen regions receive a small fallback; short lists keep natural height. A logical-viewport minimum clamp supports browser zoom without imposing a proportional or fixed maximum-height cap. It bounds long collections in all six destinations and retained raw-source/mapping disclosures. Headings, filters, pagination and actions stay outside the collection region. The implementation does not virtualize or discard rows, and does not clip the document body. Existing selection and drafts remain in their owning screens; collection scroll position is managed by normal native scrolling. The previous 55%-of-viewport / 512px cap was the cause of overly short lists and has been removed.
 
-Automated coverage includes root CSS zoom at 200% and guards against follow-up observer writes after measurements settle. The shared region's own resize, mutation and scroll feedback is guarded so measurement updates do not clamp the available height. The scoped visual review follows the approved calm green direction and ENERGY 1 / RHYTHM 1 / MOTION 1, with native keyboard focus/End navigation and wheel scrolling, both OS themes, responsive checks at 320/768/1440px, and fictional screenshots. All four final screenshots were inspected: Transactions shows a stable header, one complete row and the next partial at 1440x800; Imports shows two complete rows with Back and Continue outside; Overview shows five category rows; Merchant review shows five groups with pagination outside. The prior 3px Transactions shift and hidden Imports last row are resolved. Actual OS zoom, screen-reader review, whole-app usability acceptance and default-cutover approval remain pending.
+Automated coverage includes root CSS zoom at 200% and guards against follow-up observer writes after measurements settle. Red tests against the former cap reproduce the short-list issue, then pass with the cap removed. The shared region's own resize, mutation and scroll feedback is guarded so measurement updates do not clamp the available height. The scoped visual review follows the approved calm green direction and ENERGY 1 / RHYTHM 1 / MOTION 1, with native keyboard focus/End navigation and wheel scrolling, both OS themes, height checks at 800/900/1080/1200/1600px, a 768px width with 200% CSS zoom, and the existing 320/768/1440px matrix. All four final fictional screenshots were inspected: Transactions at 1600px fills to 32px above the bottom; Imports at 800px keeps Back and Continue outside the list; Overview shows five category rows; Merchant review shows five groups with pagination outside. The prior 3px Transactions shift and hidden Imports last row are resolved. Run evidence is `/tmp/opencode/money-fullheight-final-full.log` and `/tmp/opencode/money-fullheight-final-unit.log`; built assets are in `/tmp/opencode/money-fullheight-final-dist`. Actual OS zoom, screen-reader review, whole-app usability acceptance and default-cutover approval remain pending.
 
 ### Persistent import accounts
 

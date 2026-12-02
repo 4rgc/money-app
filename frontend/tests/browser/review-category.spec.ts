@@ -61,7 +61,7 @@ test("two individual corrections persist in a mixed group, learn nothing, and su
   await run(shell, 3)
   const before = await rows(shell)
   const original = (await groups(shell)).groups[0]
-  await expect(page.getByRole("checkbox", { name: /^Reuse confirmed categories for matching descriptions/ })).toBeChecked()
+  await expect(page.getByRole("checkbox", { name: /^Reuse confirmed type and category for matching descriptions/ })).toBeChecked()
   const requests: Record<string, unknown>[] = []
   page.on("request", request => {
     if (request.method() === "POST" && new URL(request.url()).pathname === endpoint) requests.push(request.postDataJSON())

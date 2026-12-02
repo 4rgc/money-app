@@ -5,6 +5,8 @@ import type { ApprovalOperation } from "./session"
 import { useReviewSession } from "./session"
 import { recoverApproval } from "./recovery"
 import type { ReviewInfo } from "./useReviewResource"
+import { transferStore } from "./transfer-store"
+import { approvalCategory, defaultReviewEdit } from "./model"
 
 const api = createApiClient()
 
@@ -70,23 +72,18 @@ export function useReviewApproval(resource: Resource) {
       Object.entries(session.selections[key] ?? {}).map(([id, selected]) => [id, selected.generation]),
     )
     const chosen = items.map((group) => {
-      const edit = drafts[group.id] ?? {
-        category: group.proposed_category ?? "",
-        kind: group.proposed_kind ?? group.kind ?? "",
-        revision: group.revision,
-        generation: 0,
-      }
+      const edit = drafts[group.id] ?? defaultReviewEdit(group)
       if (!drafts[group.id]) session.setEdit(key, group.id, edit)
       return {
         group_id: group.id,
         revision: edit.revision,
         ...(source === "ledger" ? { kind: edit.kind } : {}),
-        category: source === "ledger" && edit.kind !== "expense" ? null : edit.category || null,
+        category: source === "ledger" ? approvalCategory(edit.kind, edit.category) : edit.category || null,
       }
     })
     if (chosen.some((item) => source === "samples"
       ? !item.category
-      : !item.kind || item.kind === "unreviewed" || (item.kind === "expense" && !item.category))) {
+      : !item.kind || item.kind === "unreviewed" || (["expense", "transfer"].includes(String(item.kind)) && !item.category))) {
       setError("Resolve the transaction type and required category before confirming.")
       return
     }
@@ -103,7 +100,12 @@ export function useReviewApproval(resource: Resource) {
       editGenerations,
       selectionGenerations,
     }
-    if (!session.startOperation(key, snapshot)) return
+    if (!session.startOperation(key, snapshot)) {
+      setError(source === "ledger"
+        ? "Another ledger write is in progress or unresolved. Finish or reload its saved state before confirming another group."
+        : "Another review confirmation is already active. Wait for it to finish before confirming another group.")
+      return
+    }
     const capturedKey = key
     const fresh = await api.categorizationInfo()
     if (!fresh || fresh.status !== "ok") {
@@ -138,8 +140,11 @@ export function useReviewApproval(resource: Resource) {
       if (workspaceRef.current === capturedKey) {
         setResultByWorkspace((previous) => ({
           ...previous,
-          [capturedKey]: `${response.value.approved} directly confirmed; ${response.value.auto_applied} matching groups automatically applied. ${response.value.remaining_pending} remain pending.`,
+          [capturedKey]: `${response.value.approved} directly confirmed; ${response.value.auto_applied} matching groups automatically applied. ${response.value.transfer_pairings?.length ?? 0} Transfer pair${response.value.transfer_pairings?.length === 1 ? "" : "s"} formed. ${response.value.remaining_pending} remain pending.`,
         }))
+        if (source === "ledger" && chosen.some(item => item.kind === "transfer")) void transferStore.load()
+        if (source === "ledger" && typeof window !== "undefined")
+          window.dispatchEvent(new Event("ledger-transactions-updated"))
         setRememberByWorkspace((previous) => ({ ...previous, [capturedKey]: false }))
         const latest = await api.categorizationInfo()
         if (workspaceRef.current !== capturedKey) return

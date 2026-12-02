@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { registerHooks } from "node:module"
 import { test } from "node:test"
 import type { Transaction, ReviewFields } from "../src/lib/api/ledger.ts"
+import { parseTransaction } from "../src/lib/api/ledger.ts"
+import { createApiClient } from "../src/lib/api/client.ts"
 import type { ApiResult } from "../src/lib/api/transport.ts"
 
 // Production uses Vite aliases and extensionless feature imports. Resolve those
@@ -111,12 +113,104 @@ test("review snapshots and equality keep kind, category, regularity and group in
   assert.equal(original.category, "Uncategorized")
 })
 
+test("PayPal funding is an explicit movement type, not an expense category", () => {
+  const paypal = parseTransaction({
+    id: 31, import_id: 2, source_row: 9, account: "Fictional chequing",
+    date: "2026-06-10", description: "Fictional PayPal funding", amount_cents: -2500,
+    kind: "expense", category: "Uncategorized", irregular: false, group_name: "",
+    transaction_type: "paypal_transfer", transfer_status: null, paired_transaction_id: null,
+    review_version: 2, paypal_transfer_status: "pending",
+  })
+  assert.equal(paypal.kind, "expense", "backend retains the stored expense kind")
+  assert.equal(paypal.transaction_type, "paypal_transfer")
+  assert.equal(paypal.paypal_transfer_status, "pending")
+  assert.equal(filterTransactions([paypal], { ...emptyFilters, kind: "paypal_transfer" }).length, 1)
+  assert.equal(filterTransactions([paypal], { ...emptyFilters, pending: true }).length, 0)
+  assert.throws(() => parseTransaction({
+    id: 31, import_id: 2, source_row: 9, account: "Fictional chequing",
+    date: "2026-06-10", description: "Fictional PayPal funding", amount_cents: -2500,
+    kind: "paypal_transfer", category: "Uncategorized", irregular: false, group_name: "",
+    transaction_type: "paypal_transfer", transfer_status: null, paired_transaction_id: null,
+    review_version: 2, paypal_transfer_status: "pending",
+  }))
+})
+
+test("saving PayPal transfer from Uncategorized submits and acknowledges backend-normalized Other", async () => {
+  const paypal = row(41, {
+    transaction_type: "expense",
+    transfer_status: null,
+    paired_transaction_id: null,
+    review_version: 2,
+    paypal_transfer_status: null,
+  })
+  let submitted: Record<string, unknown> | undefined
+  let saved = false
+  const client = createApiClient({
+    fetcher: async (input, init) => {
+      const url = new URL(String(input), "http://127.0.0.1")
+      const json = (value: unknown) => {
+        const response = Response.json(value)
+        Object.defineProperty(response, "url", { value: `http://127.0.0.1${url.pathname}` })
+        return response
+      }
+      if (url.pathname === "/api/transactions")
+        return json([saved ? { ...paypal, category: "Other", review_version: 3,
+          transaction_type: "paypal_transfer", paypal_transfer_status: "pending" } : paypal])
+      if (url.pathname !== "/api/update") throw new Error(`Unexpected route: ${url.pathname}`)
+      submitted = JSON.parse(String(init?.body)) as Record<string, unknown>
+      saved = true
+      return json({
+        updated: paypal.id,
+        review: { kind: "expense", category: "Other", irregular: false, group_name: "" },
+        transaction_type: "paypal_transfer", transfer_status: null,
+        paired_transaction_id: null, review_version: 3,
+      })
+    },
+  })
+  const store = new TransactionsSessionStore(client)
+  await store.refresh()
+  const current = store.getSnapshot().rows[0]!
+  store.edit(current, { ...reviewValues(current), kind: "paypal_transfer" })
+
+  assert.equal(store.values(current).category, "Other")
+  await store.save(current)
+
+  assert.deepEqual(submitted?.changes, {
+    kind: "paypal_transfer", category: "Other", irregular: false, group_name: "",
+  })
+  assert.equal(store.getSnapshot().writes[transactionKey(current.id)], undefined)
+  assert.match(store.getSnapshot().messages[transactionKey(current.id)] ?? "", /Transaction saved/)
+})
+
+test("the generic Transfers queue accepts only unpaired generic Transfer rows", async () => {
+  const makeClient = (payload: unknown) => createApiClient({ fetcher: async input => {
+    const result = Response.json(payload)
+    Object.defineProperty(result, "url", { value: `http://127.0.0.1${String(input)}` })
+    return result
+  } })
+  const genericTransfer = {
+    ...row(32), kind: "expense", category: "Other", transaction_type: "transfer",
+    transfer_status: "unpaired", paired_transaction_id: null, review_version: 2,
+  }
+  assert.equal((await makeClient([genericTransfer]).transfers()).status, "ok")
+  const paypalMovement = {
+    ...row(33), kind: "expense", category: "Other", transaction_type: "paypal_transfer",
+    transfer_status: null, paired_transaction_id: null, review_version: 2,
+    paypal_transfer_status: "pending",
+  }
+  assert.notEqual((await makeClient([paypalMovement]).transfers()).status, "ok")
+})
+
 test("synchronous per-transaction save guard preserves newer and unrelated drafts and rebases only acknowledged fields", async () => {
   const original = row(), other = row(2)
   const pending = deferred<ApiResult<{ updated: number; review: ReviewFields }>>()
+  let reads = 0
   const calls: { changes: ReviewFields; expected: ReviewFields }[] = []
   const store = fixture({
-    transactions: async () => ({ status: "ok", value: [original, other] }),
+    transactions: async () => ({
+      status: "ok",
+      value: reads++ === 0 ? [original, other] : [row(1, { category: "Submitted", review_version: 1 }), other],
+    }),
     updateTransaction: async (_id, changes, expected) => {
       calls.push({ changes: { ...changes }, expected: { ...expected } })
       return pending.promise
@@ -131,6 +225,7 @@ test("synchronous per-transaction save guard preserves newer and unrelated draft
   store.edit(original, { ...reviewValues(original), category: "Newer draft" })
   pending.resolve({ status: "ok", value: { updated: original.id, review: calls[0].changes } })
   await saving
+  await store.refresh()
   assert.equal(store.values(original).category, "Newer draft")
   assert.equal(store.values(other).group_name, "Unrelated draft")
   assert.equal(store.getSnapshot().rows[0].category, "Submitted")
@@ -158,8 +253,78 @@ test("conflict reload compares saved state without replacing draft or clearing l
   assert.equal(store.getSnapshot().drafts[transactionKey(original.id)].expected.category, "Other tab saved")
 })
 
+test("draft retains its original type and version baseline across refreshes before save", async () => {
+  const original = row(31, { review_version: 7, transaction_type: "transfer", transfer_status: "unpaired" })
+  const refreshed = row(31, { review_version: 8, transaction_type: "transfer", transfer_status: "paired", paired_transaction_id: 32 })
+  let reads = 0
+  let submittedVersion: number | undefined
+  const pending = deferred<ApiResult<{ updated: number; review: ReviewFields }>>()
+  const store = fixture({
+    transactions: async () => ({ status: "ok", value: [reads++ === 0 ? original : refreshed] }),
+    updateTransaction: async (_id, _changes, _expected, expectedVersion) => {
+      submittedVersion = expectedVersion
+      return pending.promise
+    },
+  })
+  await store.refresh()
+  store.edit(original, { ...reviewValues(original), category: "Rebased later" })
+  await store.refresh()
+  assert.equal(store.getSnapshot().rows[0].paired_transaction_id, 32)
+  const saving = store.save(refreshed)
+  assert.equal(submittedVersion, 7)
+  pending.resolve({ status: "conflict", message: "Expected stale draft baseline" })
+  await saving
+  assert.equal(store.getSnapshot().writes[transactionKey(original.id)]?.expectedVersion, 7)
+  assert.equal(store.getSnapshot().drafts[transactionKey(original.id)]?.version, 7)
+})
+
+test("acknowledged pair mutation refreshes both transaction legs without discarding other drafts", async () => {
+  const edited = row(601, {
+    kind: "expense", transaction_type: "expense", transfer_status: null,
+    paired_transaction_id: null, review_version: 2,
+  })
+  const otherLeg = row(602, {
+    kind: "expense", transaction_type: "transfer", transfer_status: "unpaired",
+    paired_transaction_id: null, review_version: 4,
+  })
+  const pairedEdited = row(601, {
+    category: "Other", kind: "expense", transaction_type: "transfer",
+    transfer_status: "paired", paired_transaction_id: 602, review_version: 3,
+  })
+  const pairedOther = row(602, {
+    category: "Other", kind: "expense", transaction_type: "transfer",
+    transfer_status: "paired", paired_transaction_id: 601, review_version: 5,
+  })
+  const afterAck = deferred<ApiResult<Transaction[]>>()
+  let reads = 0
+  const store = fixture({
+    transactions: async () => reads++ === 0
+      ? { status: "ok", value: [edited, otherLeg] }
+      : afterAck.promise,
+    updateTransaction: async () => ({
+      status: "ok",
+      value: {
+        updated: edited.id,
+        review: { kind: "expense", category: "Other", irregular: false, group_name: "" },
+        transaction_type: "transfer", transfer_status: "paired", paired_transaction_id: otherLeg.id,
+        review_version: 3,
+      },
+    }),
+  })
+  await store.refresh()
+  store.edit(otherLeg, { ...reviewValues(otherLeg), group_name: "Keep this draft" })
+  store.edit(edited, { ...reviewValues(edited), kind: "transfer", category: "Other" })
+  await store.save(edited)
+  assert.equal(reads, 2)
+  afterAck.resolve({ status: "ok", value: [pairedEdited, pairedOther] })
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(store.getSnapshot().rows.find(item => item.id === 602)?.transfer_status, "paired")
+  assert.equal(store.getSnapshot().drafts[transactionKey(otherLeg.id)]?.values.group_name, "Keep this draft")
+})
+
 test("uncertain review write remains locked on failed, missing, unchanged or mismatched state; changed submitted snapshot releases without replay", async () => {
-  const original = row(), desired = row(1, { category: "Submitted" })
+  const original = row(), desired = row(1, { category: "Submitted", review_version: 1 })
   let reads: ApiResult<Transaction[]> = { status: "failed", message: "Fictional unavailable", retryable: true }
   let saves = 0
   const store = fixture({

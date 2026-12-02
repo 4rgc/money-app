@@ -131,6 +131,10 @@ class MerchantDecisionTests(unittest.TestCase):
         }, adapter=NoTouchAdapter())
         self.assertEqual(result['candidate_id'], 'user:1')
         self.assertEqual(result['provenance'], 'user_confirmed')
+        self.assertEqual(result['rule_version'], 'r2')
+        self.assertIsNone(result.get('confidence'))
+        self.assertIsNone(result.get('category'))
+        self.assertIsNone(result.get('category_provenance'))
 
     def test_invalid_or_review_confirmed_results_never_autoaccept_or_infer(self):
         class NoTouchIndex:
@@ -157,6 +161,9 @@ class MerchantDecisionTests(unittest.TestCase):
         self.assertEqual(result['reason'], 'model_unavailable')
 
     def test_model_result_has_retrieval_and_model_provenance(self):
+        from money.merchant_decision import PROMPT_VERSION, ADAPTER_VERSION
+        from money.normalization import NORMALIZATION_VERSION
+
         class SomeIndex:
             def candidates(self, *_args, **_kwargs):
                 return [candidate()]
@@ -165,6 +172,10 @@ class MerchantDecisionTests(unittest.TestCase):
         self.assertEqual(result['provenance'], 'local_model_proposal')
         self.assertEqual(result['retrieval_version'], 'merchant-index-candidates-v1')
         self.assertEqual(result['model_version'], 'intern-decision-4b-q8')
+        self.assertEqual(result['prompt_version'], PROMPT_VERSION)
+        self.assertEqual(result['adapter_version'], ADAPTER_VERSION)
+        self.assertEqual(result['normalization_version'], NORMALIZATION_VERSION)
+        self.assertIsNone(result.get('confidence'))
 
     def test_local_http_stub_and_redirect_rejected(self):
         class Handler(BaseHTTPRequestHandler):

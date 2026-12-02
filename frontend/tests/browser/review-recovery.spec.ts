@@ -257,14 +257,21 @@ test.describe("Review recovery — persisted fictional workspace", () => {
     expect(transaction.category).toBe("Health")
   })
 
-  test("confirming a manually resolved transfer preserves raw cents and excludes it from spending", async ({ shell }) => {
+  test("confirming a manually resolved unmatched Transfer preserves raw cents and counts its Other expense", async ({ shell }) => {
     await shell.seedReviewTransactions(["Fictional transfer between accounts"])
     await shell.page.goto(`${shell.productionUrl}/#review`)
     await shell.page.getByRole("button", { name: "Run local categorization" }).click()
     await expect(shell.page.getByRole("heading", { name: "Fictional transfer between accounts" })).toBeVisible({ timeout: 15_000 })
-    await shell.page.getByRole("combobox", { name: "Transaction type" }).click()
-    await shell.page.getByRole("option", { name: "Transfer" }).click()
-    await expect(shell.page.getByRole("combobox", { name: "Category" })).toHaveCount(0)
+    await shell.page.getByRole("combobox", { name: "Transaction type", exact: true }).click()
+    await shell.page.getByRole("option", { name: "Transfer", exact: true }).click()
+    const category = shell.page.getByRole("combobox", { name: "Category", exact: true })
+    await expect(category).toContainText("Other")
+    const learning = shell.page.getByRole("checkbox", {
+      name: /^Reuse confirmed type and category for matching descriptions/,
+    })
+    await expect(learning).toBeChecked()
+    await learning.uncheck()
+    await expect(learning).not.toBeChecked()
 
     let submitted: { selections: { kind: string; category: string | null }[] } | undefined
     await shell.page.route("**/api/categorization/approve", async (route) => {
@@ -273,17 +280,22 @@ test.describe("Review recovery — persisted fictional workspace", () => {
     })
     await shell.page.getByRole("button", { name: "Confirm this group" }).last().click()
     await expect(shell.page.getByText(/1 directly confirmed/)).toBeVisible()
-    expect(submitted?.selections[0]).toMatchObject({ kind: "transfer", category: null })
+    expect(submitted?.selections[0]).toMatchObject({ kind: "transfer", category: "Other" })
 
     const transaction = (await (await shell.api.get(`${shell.productionUrl}/api/transactions`)).json())[0]
     expect(transaction).toMatchObject({
       description: "Fictional transfer between accounts",
-      kind: "transfer",
-      category: "Uncategorized",
+      kind: "expense",
+      transaction_type: "transfer",
+      transfer_status: "unpaired",
+      category: "Other",
       amount_cents: -425,
     })
     const summary = await shell.api.get(`${shell.productionUrl}/api/summary?month=&all=1`)
-    expect((await summary.json()).total_cents).toBe(0)
+    expect((await summary.json()).total_cents).toBe(425)
+    expect((await summary.json()).categories).toMatchObject({ Other: 425 })
+    expect((await (await shell.api.get(`${shell.productionUrl}/api/transaction-type-rules`)).json()).rules)
+      .toEqual([])
   })
 })
 

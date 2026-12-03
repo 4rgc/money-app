@@ -1,0 +1,46 @@
+name: Legacy reaper
+on:
+  schedule:
+    - cron: '41 9 * * 5'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  id-token: write
+concurrency: { group: legacy-reaper, cancel-in-progress: false }
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Skip unless an agent token is configured
+        id: gate
+        env:
+          TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: echo "enabled=$([ -n "$TOKEN" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with: { fetch-depth: 50 }
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc }
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npm ci --ignore-scripts && npm ci --ignore-scripts --prefix frontend
+      - if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: --allowedTools Bash,Read,Edit,Write,Glob,Grep
+          prompt: |
+            You are the scheduled "Legacy reaper" automation for this repository. Read AGENTS.md first.
+            Find open issues labelled cleanup whose Ready when condition now holds, highest priority first, and do the removal for one of them. Also remove code that no import, route or test reaches. Do not remove the legacy web/ frontend unless an issue says cutover was approved.
+            Open at most one PR, on a new branch, using .github/pull_request_template.md, and follow the
+            ship-pr skill in .agents/skills/ship-pr/SKILL.md. Classify risk with docs/agents/risk-tiers.md.
+            Only a low-risk PR may be merged by you, and only after CI is green; anything else stays open
+            for the owner. Never use or create real financial data. If there is nothing to do, open nothing.

@@ -1,0 +1,13 @@
+{
+	// No AI reviewer is installed yet; with none, medium and high risk park for the owner.
+	"reviewers": {
+		"low": [],
+		"medium": [],
+		"high": []
+	},
+	"humanApprovalFor": ["medium", "high"],
+	"autoMergeFor": ["low"],
+	"mergeMethod": "squash",
+	// Local-only app with no deployment, so there is no running version to check after merge.
+	"deployCheck": null
+}

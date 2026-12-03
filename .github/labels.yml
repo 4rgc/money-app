@@ -1,0 +1,13 @@
+# Labels this repo uses. Agents create missing ones with `gh api repos/4rgc/money-app/labels -f name=... -f color=... -f description=...`.
+- { name: P0, color: b60205, description: "Broken for the owner or blocking agents now; work it next" }
+- { name: P1, color: d93f0b, description: "Costs real time on most PRs; this week" }
+- { name: P2, color: fbca04, description: "Worth fixing when nothing higher is open" }
+- { name: P3, color: c5def5, description: "Nice to have; batch with nearby work" }
+- { name: needs-decision, color: 5319e7, description: "The owner must choose; agents wait" }
+- { name: friction, color: f9d0c4, description: "A repeatable papercut in the development workflow" }
+- { name: friction-skipped, color: ededed, description: "Ship loop ran and found no friction worth filing" }
+- { name: cleanup, color: bfdadc, description: "Remove or simplify once its ready-when condition holds" }
+- { name: needs-triage, color: ededed, description: "Owner needs to evaluate this issue" }
+- { name: needs-info, color: ededed, description: "Waiting on the reporter for more information" }
+- { name: ready-for-agent, color: 0e8a16, description: "Fully specified, ready for an agent" }
+- { name: ready-for-human, color: 1d76db, description: "Needs the owner to implement" }

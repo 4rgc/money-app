@@ -1,0 +1,21 @@
+name: Cleanup
+description: Work to remove or simplify something once a condition holds.
+title: "Cleanup: "
+labels: [cleanup]
+body:
+  - type: markdown
+    attributes:
+      value: Add a priority label (P0 to P3). The weekly legacy reaper picks this up once the ready-when condition holds.
+  - type: textarea
+    id: what
+    attributes: { label: What to remove or simplify }
+    validations: { required: true }
+  - type: textarea
+    id: ready-when
+    attributes:
+      label: Ready when
+      description: A condition someone can check and get a yes or no, such as "default frontend cutover is merged" or "no caller of /api/report remains".
+    validations: { required: true }
+  - type: textarea
+    id: files
+    attributes: { label: Files or primitives involved }

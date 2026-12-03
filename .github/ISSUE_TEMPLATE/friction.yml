@@ -1,0 +1,25 @@
+name: Friction
+description: A papercut an agent or person hit while working in this repo that will happen again.
+labels: [friction]
+body:
+  - type: markdown
+    attributes:
+      value: One papercut per issue. Search open issues first. Keep financial data, paths to private files and secrets out. Add a priority label (P0 to P3), and `needs-decision` if the owner has to choose.
+  - type: textarea
+    id: what-happened
+    attributes: { label: What happened }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: What you expected }
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes: { label: How to reproduce }
+    validations: { required: true }
+  - type: textarea
+    id: cost
+    attributes: { label: What it cost (time, retries, wrong output) }
+  - type: textarea
+    id: files
+    attributes: { label: Relevant files or commands }

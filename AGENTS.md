@@ -4,7 +4,17 @@ Read README.md and GLOSSARY.md first. Product source: openspec/changes/build-bud
 
 ## Development
 
-Run `npm test`, `node --check web/app.js`, and `npm run spec:validate`. The runtime uses the Python 3.11+ standard library. Node is required for JavaScript tests and OpenSpec tooling. Store CAD as signed integer cents. Raw imports are immutable; derived review fields are editable. Do not count trades, transfers, or contributions as spending. Clearly mark incomplete reports.
+`npm run verify` is the single local gate, and CI runs the same command. `npm run check` is its fast static part (frontend lint and typecheck, OpenSpec validation, ADR links, feature map); the pre-push hook in `.githooks/` runs it. The runtime uses the Python 3.11+ standard library; Node runs the frontend, tests and OpenSpec. Store CAD as signed integer cents. Raw imports are immutable; derived review fields are editable. Do not count trades, transfers or contributions as spending. Clearly mark incomplete reports.
+
+This file is a map. Open the page that owns the task:
+
+- Building blocks (read before adding or changing code; reuse what exists and read its ADRs first): [docs/primitives.md](docs/primitives.md)
+- Architecture decisions (read before proposing a big change; write an ADR instead of putting the decision in an OpenSpec design): [docs/adr/](docs/adr/README.md)
+- Running the app and proving a change on fictional data: [control-money-app skill](.agents/skills/control-money-app/SKILL.md), screens and routes in [docs/feature-map.md](docs/feature-map.md)
+- Risk tiers, who merges, and what agents must not do: [docs/agents/risk-tiers.md](docs/agents/risk-tiers.md)
+- Shipping a PR: [ship-pr skill](.agents/skills/ship-pr/SKILL.md)
+- Filing friction and cleanup issues: issue forms in `.github/ISSUE_TEMPLATE/`, priorities in [docs/agents/triage-labels.md](docs/agents/triage-labels.md)
+- Rollback and restore: [docs/runbooks/](docs/runbooks/rollback.md)
 
 ## Agent skills
 
@@ -16,11 +26,11 @@ GitHub Issues: docs/agents/issue-tracker.md.
 
 ### Triage labels
 
-Default role vocabulary: docs/agents/triage-labels.md.
+Roles, priorities and the decision marker: docs/agents/triage-labels.md.
 
 ### Domain docs
 
-Single-context glossary and ADRs: docs/agents/domain.md. OpenSpec owns requirements; do not create competing specs.
+Single-context glossary and ADRs: docs/agents/domain.md. OpenSpec owns requirements and links to ADRs for architecture; do not create competing specs.
 
 <!-- antislop:start -->
 ## antislop

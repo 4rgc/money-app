@@ -13,7 +13,7 @@ from money.schema import CURRENT_SCHEMA_VERSION, migrate
 
 class PlanningFixture(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / 'fictional.sqlite'
         self.ledger = Ledger(self.path)
         self.plans = Planning(self.ledger)

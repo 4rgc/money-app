@@ -13,7 +13,7 @@ from test_paypal_schema import version_eight_database
 
 class RuleLifecycleMigrationTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / 'fictional-schema11.sqlite'
         db = version_eight_database(self.path)
         db.execute('PRAGMA foreign_keys=OFF')

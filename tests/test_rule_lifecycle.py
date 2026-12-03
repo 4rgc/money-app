@@ -12,7 +12,7 @@ from test_categorization_merchant_learning import Adapter
 
 class RuleLifecycleTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / 'fictional.sqlite'
         self.ledger = Ledger(self.path)
         self.jobs = CategorizationJobs(self.path, Adapter())

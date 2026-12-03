@@ -14,7 +14,7 @@ from test_paypal_workflow import paypal_csv, pp_row
 
 class BankPayPalDetectionTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'fictional-detector.sqlite'
         self.ledger = Ledger(self.path)

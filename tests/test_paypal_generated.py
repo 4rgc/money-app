@@ -119,7 +119,7 @@ class GeneratedPayPalTests(unittest.TestCase):
     def test_generated_legacy_reprocessing_overlaps_partial_evidence_and_manual_decisions_remain_once_only(self):
         selected = list(cases())[::5]
         for case in selected:
-            with self.subTest(seed=SEED, case=case['index']), tempfile.TemporaryDirectory(dir='/tmp/opencode') as directory:
+            with self.subTest(seed=SEED, case=case['index']), tempfile.TemporaryDirectory() as directory:
                 ledger = Ledger(Path(directory) / 'fictional-generated.sqlite')
                 try:
                     account = ledger.create_account('Fictional generated PayPal', 'a' * 32, 'paypal')['account']

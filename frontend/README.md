@@ -38,7 +38,7 @@ npm run test:browser --prefix frontend
 
 The browser and unit tests use fictional data and do not read a user database,
 actual model, or live API. Python contract fixtures use public methods and
-temporary files under `/tmp/opencode`. `MONEY_API_ORIGIN` is server-side and is
+temporary files in the system temp directory. `MONEY_API_ORIGIN` is server-side and is
 not exposed in the client bundle. This project has its own package manifest and
 lockfile and does not participate in the root npm project.
 

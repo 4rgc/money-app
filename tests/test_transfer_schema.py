@@ -167,7 +167,7 @@ def legacy_report(db, month='', include_irregular=False):
 
 class TransferMigrationTests(unittest.TestCase):
     def tempdir(self):
-        return tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        return tempfile.TemporaryDirectory()
 
     def test_populated_v7_upgrade_preserves_all_legacy_rows_rules_and_reports(self):
         with self.tempdir() as temp:

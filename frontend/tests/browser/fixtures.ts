@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { delimiter, resolve } from "node:path"
 import { createConnection } from "node:net"
 import { createServer, type Server } from "node:http"
@@ -58,7 +59,7 @@ async function waitForPort(port: number, output: () => string, timeoutMs = 5000)
 export const test = base.extend<{ shell: Shell; sampleDescriptions: string[] | null }>({
   sampleDescriptions: [null, { option: true }],
   shell: [async ({ page, request, sampleDescriptions }, runFixture) => {
-    const directory = await mkdtemp(resolve("/tmp/opencode", "money-shell-"))
+    const directory = await mkdtemp(resolve(tmpdir(), "money-shell-"))
     const root = resolve(import.meta.dirname, "../../..")
     const children: ChildProcess[] = []
     let modelServer: Server | undefined

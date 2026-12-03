@@ -13,7 +13,7 @@ from money.server import handler_for
 
 class ProductionAssetTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / 'dist'
         (self.root / 'assets').mkdir(parents=True)
         (self.root / 'index.html').write_text('<!doctype html><script src="/assets/app.js"></script>')

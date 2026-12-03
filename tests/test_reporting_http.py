@@ -10,7 +10,7 @@ import unittest
 
 class HTTPFixture(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / 'fictional-http.sqlite'
         self.workspace = None
         self.start_backend()

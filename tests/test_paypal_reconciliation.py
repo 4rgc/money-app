@@ -12,7 +12,7 @@ from test_paypal_workflow import paypal_csv, pp_row
 
 class PayPalReconciliationTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'fictional-reconciliation.sqlite'
         self.ledger = Ledger(self.path)

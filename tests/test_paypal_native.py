@@ -65,7 +65,7 @@ class PayPalNativeTests(unittest.TestCase):
         self.assertEqual(parse(paypal_csv(rows))['groups'][0]['status'], 'unresolved')
 
     def test_import_overlap_and_reopen_retain_native_occurrence_and_original_rows(self):
-        with tempfile.TemporaryDirectory(dir='/tmp/opencode') as directory:
+        with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'fictional-native.sqlite'
             ledger = Ledger(path)
             try:

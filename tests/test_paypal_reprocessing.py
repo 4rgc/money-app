@@ -27,7 +27,7 @@ def import_legacy_group(ledger, account, rows):
 
 class PayPalReprocessingTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'fictional-reprocessing.sqlite'
         self.ledger = Ledger(self.path)

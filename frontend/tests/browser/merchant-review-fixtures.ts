@@ -1,5 +1,6 @@
 import { spawn, execFileSync } from "node:child_process"
 import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { test as base, expect } from "@playwright/test"
@@ -36,7 +37,7 @@ export const test = base.extend<{ merchantConfig: MerchantFixture | null; mercha
   merchantConfig: [{ rows: fictionalRows, index: fictionalIndex }, { option: true }],
   merchantUrl: async ({ merchantConfig }, runFixture) => {
     const root = resolve(import.meta.dirname, "../../..")
-    const directory = await mkdtemp("/tmp/opencode/money-merchant-")
+    const directory = await mkdtemp(resolve(tmpdir(), "money-merchant-"))
     let output = ""
     if (merchantConfig) {
       execFileSync("python3", [resolve(root, "frontend/tests/support/merchant_review_fixture.py"), directory, JSON.stringify(merchantConfig)],

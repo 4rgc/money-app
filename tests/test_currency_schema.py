@@ -19,7 +19,7 @@ TABLES = (
 
 class CurrencySchemaTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'fictional-currency.sqlite'
         ledger = Ledger(self.path)

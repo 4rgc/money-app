@@ -70,9 +70,7 @@ def index_row(source_id, name, country="CA"):
 
 
 def main():
-    base = Path("/tmp/opencode")
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="money-app-contract-", dir=base) as tmp:
+    with tempfile.TemporaryDirectory(prefix="money-app-contract-") as tmp:
         root = Path(tmp)
         ledger_path = root / "ledger.sqlite"
         ledger = Ledger(ledger_path)

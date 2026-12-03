@@ -90,7 +90,7 @@ const commands = {
     })()
     const [major, minor] = (python ?? "0.0").split(".").map(Number)
     check(`python ${python ?? "missing"}`, major === 3 && minor >= 11, "install Python 3.11 or newer")
-    check(`node ${process.versions.node}`, Number(process.versions.node.split(".")[0]) >= 22, "install Node 22 (see .nvmrc)")
+    check(`node ${process.versions.node}`, Number(process.versions.node.split(".")[0]) >= 24, "install Node 24 (see .nvmrc)")
     check("root node_modules", existsSync(resolve(root, "node_modules/@playwright/test")), "npm ci")
     check("frontend node_modules", existsSync(resolve(root, "frontend/node_modules/vite")), "npm ci --prefix frontend")
     check("frontend build", existsSync(resolve(root, "frontend/dist/index.html")), "npm run build --prefix frontend (dev falls back to web/)")

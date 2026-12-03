@@ -8,7 +8,11 @@
     "test": "python3 -m unittest discover -s tests -v && node --test tests/test_app.cjs",
     "spec:validate": "openspec validate build-budget-tracker --strict",
     "spec:status": "openspec status --change build-budget-tracker",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "check": "node --check web/app.js && npm --prefix frontend run lint && npm --prefix frontend run typecheck && npm run spec:validate && node scripts/check-adrs.mjs && node scripts/control.mjs map --check",
+    "verify": "npm run check && npm test && npm --prefix frontend test && npm run test:browser",
+    "control": "node scripts/control.mjs",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@fission-ai/openspec": "1.17.0",

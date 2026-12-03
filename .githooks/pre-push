@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fast static checks; CI runs the full `npm run verify`.
+exec npm run --silent check

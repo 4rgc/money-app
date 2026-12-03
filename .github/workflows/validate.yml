@@ -1,5 +1,8 @@
 name: Validate
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -14,11 +17,12 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
       - run: npm ci --ignore-scripts
-      - run: npm test
+      - run: npm ci --ignore-scripts --prefix frontend
       - run: npx playwright install --with-deps --only-shell chromium
-      - run: npm run test:browser
-      - run: node --check web/app.js
-      - run: npm run spec:validate
+      - run: npm run verify
         env:
           OPENSPEC_TELEMETRY: '0'

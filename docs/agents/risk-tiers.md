@@ -27,5 +27,6 @@ Always high risk, whatever the size of the diff:
 - Change raw imports to fix a classification or a total ([ADR 0005](../adr/0005-immutable-raw-imports.md)).
 - Migrate, restart or replace the owner's live database.
 - Count trades, transfers or contributions as spending.
+- Change anything under `.github/`. The required `Protected paths` check fails any PR that does unless the owner opened it; describe the change in the PR or an issue instead.
 
 Door: a one-way door is a change that is hard to undo once it reaches the owner's data (migrations, stored formats, money semantics). Mark it `Door: one-way` in the PR; one-way doors are always high risk.

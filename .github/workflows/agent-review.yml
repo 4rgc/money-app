@@ -54,21 +54,6 @@ jobs:
           permission-secrets: read
           permission-administration: read
           permission-issues: read
-      # GET /repos/{repo}/installation needs an app JWT, which the reviewer must not hold, so this step reads it.
-      - name: Read the Review Agent installation's permissions
-        id: installation
-        if: steps.gate.outputs.enabled == 'true'
-        env:
-          APP_ID: ${{ vars.REVIEW_AGENT_APP_ID }}
-          APP_KEY: ${{ secrets.REVIEW_AGENT_PRIVATE_KEY }}
-        run: |
-          b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
-          now=$(date +%s)
-          jwt="$(printf '{"alg":"RS256","typ":"JWT"}' | b64url).$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 300)) "$APP_ID" | b64url)"
-          jwt="$jwt.$(printf '%s' "$jwt" | openssl dgst -sha256 -sign <(printf '%s' "$APP_KEY") | b64url)"
-          body=$(curl -sS -H "Authorization: Bearer $jwt" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/installation" | jq -c '{app_slug, permissions, message}')
-          echo "response=$body" >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.enabled == 'true'
         uses: anthropics/claude-code-action@v1
         with:
@@ -105,8 +90,6 @@ jobs:
             - `gh api repos/${{ github.repository }}/actions/...` (runs, jobs, secrets, variables, permissions)
             - `gh api repos/${{ github.repository }}/branches/main/protection`
             - `gh issue view`, `gh issue list`, `gh api repos/${{ github.repository }}/issues/...`
-            - The Review Agent installation, from GET /repos/${{ github.repository }}/installation:
-              ${{ steps.installation.outputs.response }}
 
             Leave inline comments for specific problems. Then submit exactly one review with
             `gh pr review ${{ github.event.pull_request.number || inputs.pr }}`:

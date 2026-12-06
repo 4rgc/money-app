@@ -18,6 +18,7 @@ Always high risk, whatever the size of the diff:
 - import parsers and PayPal interpretation, including what counts as spending
 - any new network request, dependency that reaches the network, or change to the loopback and origin checks ([ADR 0001](../adr/0001-local-only.md))
 - writing or superseding an ADR
+- CI workflows, GitHub App permissions, tokens and secrets (`.github/workflows/`, `.github/ship-pr.json`)
 
 ## Things agents must not do
 

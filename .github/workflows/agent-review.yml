@@ -80,5 +80,5 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr }}
         run: |
           head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha)
-          count=$(gh api "repos/${{ github.repository }}/pulls/$PR/reviews" --jq "[.[] | select(.commit_id == \"$head\")] | length")
+          count=$(gh api "repos/${{ github.repository }}/pulls/$PR/reviews" --jq "[.[] | select(.commit_id == \"$head\" and .user.login == \"github-actions[bot]\")] | length")
           [ "$count" -gt 0 ] || { echo "::error::The agent finished without posting a review on $head"; exit 1; }

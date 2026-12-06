@@ -180,7 +180,14 @@ test.describe("Overview actual spending in a fictional persisted workspace", () 
     ])
     // Simulate the existing legacy-import coverage field without touching a database.
     await shell.page.route("**/api/dashboard?**", async (route) => {
-      const response = await route.fetch()
+      // The single-threaded local server can reset or refuse a connection while the browser holds others open.
+      // GET is idempotent, so retry a few times.
+      let response = await route.fetch().catch(() => null)
+      for (let attempt = 0; !response && attempt < 4; attempt += 1) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 100))
+        response = await route.fetch().catch(() => null)
+      }
+      if (!response) return route.abort()
       const body = await response.json()
       body.coverage.unknown_import_count = 1
       body.coverage.incomplete = true

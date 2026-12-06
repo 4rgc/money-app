@@ -1,0 +1,12 @@
+schema: spec-driven
+context: |
+  Personal desktop-local budget app. CAD accounts, Scotiabank, Amex, Wealthsimple.
+  Never transmit financial data to external services. Prefer accuracy over categorization coverage.
+  Keep regular/irregular independent from category and actual/prorated reporting.
+  Product decisions: GitHub issues 1-5 in 4rgc/money-app.
+  Current runtime foundation is Python stdlib + SQLite + browser UI; Intern-Decision-4B runs locally for review-only proposals and is not qualified for unattended acceptance.
+rules:
+  proposal:
+    - Link the ADRs in docs/adr/ that this change relies on, and name any ADR it would supersede.
+  design:
+    - Architecture decisions live in docs/adr/, not in this file. Write or supersede the ADR first, then reference it here in one sentence with a relative link; keep only change-specific detail in Decisions.

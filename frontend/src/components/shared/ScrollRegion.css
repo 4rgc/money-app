@@ -1,0 +1,7 @@
+[data-scroll-region][data-overflow-y="true"] {
+  overscroll-behavior-y: contain;
+}
+
+[data-scroll-region][data-overflow-x="true"] {
+  overscroll-behavior-x: contain;
+}

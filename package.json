@@ -1,0 +1,22 @@
+{
+  "name": "money-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-only personal budgeting app",
+  "scripts": {
+    "start": "python3 -m money.server",
+    "test": "python3 -m unittest discover -s tests -v && node --test tests/test_app.cjs",
+    "spec:validate": "openspec validate build-budget-tracker --strict",
+    "spec:status": "openspec status --change build-budget-tracker",
+    "test:browser": "playwright test",
+    "check": "node --check web/app.js && npm --prefix frontend run lint && npm --prefix frontend run typecheck && npm run spec:validate && node scripts/check-adrs.mjs && node scripts/control.mjs map --check",
+    "verify": "npm run check && npm test && npm --prefix frontend test && npm run test:browser",
+    "control": "node scripts/control.mjs",
+    "prepare": "git config core.hooksPath .githooks || true"
+  },
+  "devDependencies": {
+    "@fission-ai/openspec": "1.17.0",
+    "@playwright/test": "1.65.0",
+    "ui-skills": "0.2.4"
+  }
+}

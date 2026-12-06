@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Money · Local budget</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body><main>
+<header><div><small>YOUR MONEY, ON YOUR DESKTOP</small><h1>Spending, made clear.</h1><p>Separate everyday costs from the exceptions.</p></div><span class="badge">Local only · CAD</span></header>
+<p id="notice" role="status" aria-live="polite">Local categorization suggestions need your review before they change transactions.</p>
+  <section id="categorization" aria-labelledby="categorization-title">
+  <h2 id="categorization-title">Automatic categorization</h2>
+  <p>Run the local model to group transaction descriptions and propose categories. Suggestions are not accepted automatically; review the groups and explicitly approve selected suggestions. Model scores are uncalibrated and are not accuracy estimates.</p>
+  <div class="categorization-controls">
+   <label>Source <select id="categorization-source"><option value="ledger">Imported transactions</option><option value="samples">Sample preview</option></select></label>
+   <button id="categorization-run" type="button">Run categorization</button>
+  </div>
+  <p id="categorization-status" role="status" aria-live="polite">Checking local categorization setup…</p>
+  <div id="categorization-results" hidden>
+      <div class="categorization-actions"><button id="categorization-select-all" type="button">Select ready suggestions on this page</button><span id="categorization-selection-count" role="status">0 of 100 groups selected across pages.</span><label><input id="categorization-learn" type="checkbox" checked> Reuse confirmed categories for matching descriptions</label><small>Confirm teaches the selected category for this matching rule; selecting the checkbox alone doesn’t save.</small><label><input id="categorization-branches" type="checkbox"> Also reuse for explicit whole-token merchant branches</label><small>Broader reuse is explicit; it uses a fixed confirmed merchant name, not fuzzy similarity. Review the affected count before changing a saved rule.</small><details><summary>Advanced: exact-description rules</summary><label><input id="categorization-remember" type="checkbox"> Also save exact-description rules (ledger only)</label></details><button id="categorization-approve" type="button">Confirm selected</button></div>
+   <div id="categorization-groups" class="categorization-groups"></div>
+    <h3>Needs a decision</h3><p>Exceptions stay here until you resolve their missing type or category. “Unreviewed” is not an approval; review these transactions individually.</p>
+   <div id="categorization-exceptions" class="categorization-groups"></div>
+     <div class="categorization-pagination"><button id="categorization-prev" type="button">Previous groups</button><span id="categorization-page"></span><button id="categorization-next" type="button">Next groups</button><button id="categorization-reload" type="button">Reload suggestions</button></div>
+   </div>
+   <details id="categorization-rule-corrections"><summary>Correct a saved categorization rule</summary><p>Preview the number of affected groups before applying. Manual decisions are protected.</p><div id="categorization-rule-panel"></div></details>
+ </section>
+<section><div class="heading"><h2>Spending overview</h2><div><label>Month <input id="month" type="month"></label><label><input id="include" type="checkbox"> Include irregular</label></div></div><p id="report-status" role="status">Loading report…</p><div id="report-data" hidden><div class="metrics"><div><small id="total-label">REGULAR SPENDING · ACTUAL</small><strong id="total">$0.00</strong><a id="review-pending" href="#transaction-review" hidden>Review unreviewed transactions</a></div><div><small>AWAITING REVIEW</small><strong id="pending">0</strong></div></div><p>Only transactions marked Expense contribute to these totals. Unreviewed rows are excluded.</p><p id="import-coverage" hidden></p><div id="categories"></div></div></section>
+<section><h2>Import a statement export</h2><p>CSV or TSV with a header and one signed amount column. Choose the exact headers and sign convention below; it also sets editable Expense and Income defaults. PDF and bank-specific adapters are coming later.</p>
+ <form id="import-form"><div class="grid"><label>Account <input id="account" required maxlength="100" placeholder="Amex • personal"></label><label>Institution (explicit) <input id="institution" maxlength="100" placeholder="Optional verified institution"></label><label>CSV / TSV file <input id="file" type="file" accept=".csv,.tsv,.txt" required></label><label>Date column <input id="date-col" value="Date" required></label><label>Description column <input id="desc-col" value="Description" required></label><label>Amount column <input id="amount-col" value="Amount" required></label><label>Date format <select id="date-format"><option value="%Y-%m-%d">YYYY-MM-DD</option><option value="%m/%d/%Y">MM/DD/YYYY</option><option value="%d/%m/%Y">DD/MM/YYYY</option></select></label><label>Expense amounts <select id="sign"><option value="negative">Negative (e.g. -12.50)</option><option value="positive">Positive (e.g. 12.50)</option></select></label></div><button type="submit">Preview import</button></form>
+<div id="preview" hidden><h3>Review before saving</h3><p>Possible duplicates start unchecked. Identical purchases within this file are retained. If you skip rows, the file is still marked imported—use a new export to add omitted rows.</p><div class="table-wrap"><table><thead><tr><th>Import</th><th>Date</th><th>Description</th><th>CAD amount</th><th>Check</th></tr></thead><tbody id="preview-rows"></tbody></table></div><button id="commit">Import selected rows</button></div></section>
+ <section id="transaction-review"><div class="heading"><h2>Transactions</h2><label><input id="only-pending" type="checkbox"> Unreviewed only</label></div><p>Review the sign-derived type and correct transfers, trades, contributions, refunds and other exceptions. Only expenses count toward spending totals.</p><div class="table-wrap"><table><thead><tr><th>Date / Account</th><th>Description</th><th>CAD amount</th><th>Type</th><th>Category</th><th>Irregular</th><th>Group</th><th></th></tr></thead><tbody id="transactions"></tbody></table></div></section>
+  <details id="merchant-review"><summary>Optional map-index diagnostics—not required for categorization</summary>
+  <section aria-labelledby="merchant-review-title">
+  <div class="heading"><h2 id="merchant-review-title">Merchant identity labels</h2><a href="#merchant-review">Review locally</a></div>
+  <p>Confirm which merchant identity matches each grouped description and location. This labels merchant identity only: it does not set a spending category or alter transactions. Retrieval suggestions are candidates, not verified truth or confidence scores. Branch identity may be unknown; skip or use an existing confirmed group only when you explicitly know it is the same identity.</p>
+  <p id="merchant-review-setup" role="status">Loading local review setup…</p>
+  <div id="merchant-review-controls" hidden>
+   <div class="merchant-review-toolbar">
+    <label>Country <select id="merchant-country"><option value="">All countries</option><option value="CA">Canada</option><option value="JP">Japan</option></select></label>
+    <label>Status <select id="merchant-status"><option value="pending">Pending</option><option value="uncertain">Uncertain</option><option value="confirmed">Confirmed</option><option value="all">All</option></select></label>
+    <button id="merchant-export" type="button">Download confirmed labels CSV</button>
+   </div>
+   <p id="merchant-counts"></p><p id="merchant-export-status" role="status"></p>
+   <div id="merchant-group-list" class="merchant-group-list" aria-live="polite"></div>
+   <div class="merchant-review-pagination"><button id="merchant-prev" type="button">Previous</button><span id="merchant-page"></span><button id="merchant-next" type="button">Next</button></div>
+   <p id="merchant-review-next">When you finish confirming exact local-index identities, tell the agent; it can export from this local workspace, create merchant-disjoint splits, and run evaluation. Downloading the CSV here is optional. Pending, uncertain, and unlinked known names are not retrieval gold. Labels alone do not establish accuracy or calibration.</p>
+  </div>
+  </section></details>
+ <footer>Local review · No bank login, cloud services, or telemetry.</footer>
+</main></body></html>

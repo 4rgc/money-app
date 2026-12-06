@@ -44,6 +44,8 @@ jobs:
         with:
           app-id: ${{ vars.REVIEW_AGENT_APP_ID }}
           private-key: ${{ secrets.REVIEW_AGENT_PRIVATE_KEY }}
+          permission-pull-requests: write
+          permission-contents: read
       - if: steps.gate.outputs.enabled == 'true'
         uses: anthropics/claude-code-action@v1
         with:

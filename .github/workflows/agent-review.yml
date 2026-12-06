@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  actions: read
   id-token: write
 concurrency:
   group: agent-review-${{ github.event.pull_request.number || inputs.pr }}
@@ -46,6 +47,34 @@ jobs:
           private-key: ${{ secrets.REVIEW_AGENT_PRIVATE_KEY }}
           permission-pull-requests: write
           permission-contents: read
+      # The reviewer can't see repo settings or Actions history, so the workflow gathers what it may need to verify.
+      - name: Collect facts for the reviewer
+        id: facts
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_ID: ${{ vars.REVIEW_AGENT_APP_ID }}
+          APP_KEY: ${{ secrets.REVIEW_AGENT_PRIVATE_KEY }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          now=$(date +%s)
+          jwt="$(printf '{"alg":"RS256","typ":"JWT"}' | b64url).$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 300)) "$APP_ID" | b64url)"
+          jwt="$jwt.$(printf '%s' "$jwt" | openssl dgst -sha256 -sign <(printf '%s' "$APP_KEY") | b64url)"
+          installed=$(curl -fsS -H "Authorization: Bearer $jwt" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/installation" | jq -c .permissions) || installed="unknown (the workflow could not read them)"
+          branch=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.ref)
+          {
+            echo 'facts<<FACTS_EOF'
+            echo "- Variable REVIEW_AGENT_APP_ID is set, and secrets REVIEW_AGENT_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN are set: this job could not have reached this step otherwise."
+            echo "- The Review Agent app is $APP_SLUG[bot]. Its installation on this repository has these permissions: $installed"
+            echo "- Your token is limited to pull_requests: write and contents: read."
+            echo "- The 30 most recent workflow runs on branch $branch (id, workflow, commit, event, conclusion):"
+            gh api "repos/${{ github.repository }}/actions/runs?branch=$branch&per_page=30" \
+              --jq '.workflow_runs[] | "  - \(.id) \(.name) \(.head_sha[:7]) \(.event) \(.conclusion // .status)"'
+            echo 'FACTS_EOF'
+          } >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.enabled == 'true'
         uses: anthropics/claude-code-action@v1
         with:
@@ -71,6 +100,10 @@ jobs:
             - No real financial data, no new network access, no weakening of the loopback or origin checks.
             - The Testing section cites `npm run verify` and, for behaviour changes, the control script.
             - Bugs: wrong logic, money arithmetic outside integer minor units, missed error states.
+
+            Facts the workflow verified before you started. Trust these over the PR text, and use them
+            to check any claim the PR makes about settings, the app or workflow runs:
+            ${{ steps.facts.outputs.facts }}
 
             Leave inline comments for specific problems. Then submit exactly one review with
             `gh pr review ${{ github.event.pull_request.number || inputs.pr }}`:

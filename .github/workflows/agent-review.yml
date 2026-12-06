@@ -74,7 +74,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Post as the Review Agent app: the weekly agents open PRs as claude[bot], and GitHub forbids approving your own PR.
           github_token: ${{ steps.app.outputs.token }}
-          allowed_bots: claude,4rgc-implement-agent
+          allowed_bots: 4rgc-implement-agent
           # Fork PRs never get here (job if, and the fork check on manual runs); same-repo branches need write access to push.
           restrict_untrusted_prs: false
           claude_args: >-

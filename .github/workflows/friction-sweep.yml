@@ -41,8 +41,8 @@ jobs:
           list=$(gh api "repos/${{ github.repository }}/issues?labels=friction&state=open&per_page=100" --jq '
             [.[] | select(.pull_request == null) | [.labels[].name] as $l
              | select(($l | any(test("^P[0-3]$"))) and ($l | index("needs-decision") | not)) | "#\(.number)"] | join(" ")')
-          echo "list=$list" >> "$GITHUB_OUTPUT"
-      - if: steps.gate.outputs.enabled == 'true' && steps.issues.outputs.list != ''
+          echo "list=${list:-none}" >> "$GITHUB_OUTPUT"
+      - if: steps.gate.outputs.enabled == 'true' && steps.issues.outputs.list != 'none'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

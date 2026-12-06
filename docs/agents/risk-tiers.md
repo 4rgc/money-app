@@ -4,11 +4,11 @@ Every PR declares a risk tier in its System recap. The tier decides who may merg
 
 | Tier | Typical change | Merge |
 | --- | --- | --- |
-| low | Docs, tests, tooling, copy, frontend layout that changes no API call or stored value, refactors inside one primitive that keep its contract | Agent merges once CI is green |
-| medium | Changes a primitive's behaviour or contract, adds an API route or screen, changes a frontend write flow | Agent review approves, then the owner merges |
-| high | Anything on the list below | Agent review comments; the owner approves and merges |
+| low | Docs, tests, tooling, copy, frontend layout that changes no API call or stored value, refactors inside one primitive that keep its contract | Agent merges once CI is green and both review agents approve |
+| medium | Changes a primitive's behaviour or contract, adds an API route or screen, changes a frontend write flow | Both review agents approve, then the owner merges |
+| high | Anything on the list below | The review agent comments and the security agent reviews; the owner merges |
 
-The Agent review workflow (`.github/workflows/agent-review.yml`) reviews every non-draft PR from this repo. It requests changes when a PR misstates its tier, breaks an ADR, changes test expectations without saying why, or adds network access.
+The Agent review workflow (`.github/workflows/agent-review.yml`) runs from `main` and reviews every non-draft PR from this repo with two agents. The review agent requests changes when a PR misstates its tier, breaks an ADR, changes test expectations without saying why, or adds network access. The security agent assumes the author may be a hijacked agent and requests changes on anything that could send data out, run code on the owner's machine, steer other agents, hide what it does or weaken a safety net.
 
 Always high risk, whatever the size of the diff:
 

@@ -1,9 +1,10 @@
 {
-	// The Agent review workflow posts as the Review Agent app (4rgc-review-agent[bot]), separate from the claude[bot] author.
+	// The Agent review workflow posts as two apps: 4rgc-review-agent (correctness, tier) and 4rgc-security-agent (harm).
+	// Both must approve before anything merges; neither can be the PR author.
 	"reviewers": {
-		"low": [],
-		"medium": ["4rgc-review-agent"],
-		"high": ["4rgc-review-agent"]
+		"low": ["4rgc-review-agent", "4rgc-security-agent"],
+		"medium": ["4rgc-review-agent", "4rgc-security-agent"],
+		"high": ["4rgc-review-agent", "4rgc-security-agent"]
 	},
 	// Medium and high still need the owner; the agent review is an extra gate, not a replacement.
 	"humanApprovalFor": ["medium", "high"],

@@ -1,10 +1,11 @@
 {
-	// No AI reviewer is installed yet; with none, medium and high risk park for the owner.
+	// The Agent review workflow posts as the Claude GitHub App.
 	"reviewers": {
 		"low": [],
-		"medium": [],
-		"high": []
+		"medium": ["claude"],
+		"high": ["claude"]
 	},
+	// Medium and high still need the owner; the agent review is an extra gate, not a replacement.
 	"humanApprovalFor": ["medium", "high"],
 	"autoMergeFor": ["low"],
 	"mergeMethod": "squash",

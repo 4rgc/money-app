@@ -5,8 +5,10 @@ Every PR declares a risk tier in its System recap. The tier decides who may merg
 | Tier | Typical change | Merge |
 | --- | --- | --- |
 | low | Docs, tests, tooling, copy, frontend layout that changes no API call or stored value, refactors inside one primitive that keep its contract | Agent merges once CI is green |
-| medium | Changes a primitive's behaviour or contract, adds an API route or screen, changes a frontend write flow | Owner approves; an AI reviewer will join this tier if one is installed |
-| high | Anything on the list below | Owner approves |
+| medium | Changes a primitive's behaviour or contract, adds an API route or screen, changes a frontend write flow | Agent review approves, then the owner merges |
+| high | Anything on the list below | Agent review comments; the owner approves and merges |
+
+The Agent review workflow (`.github/workflows/agent-review.yml`) reviews every non-draft PR from this repo. It requests changes when a PR misstates its tier, breaks an ADR, changes test expectations without saying why, or adds network access.
 
 Always high risk, whatever the size of the diff:
 

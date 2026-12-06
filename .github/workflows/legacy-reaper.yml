@@ -31,8 +31,6 @@ jobs:
       - if: steps.gate.outputs.enabled == 'true'
         run: npm ci --ignore-scripts && npm ci --ignore-scripts --prefix frontend
       - if: steps.gate.outputs.enabled == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

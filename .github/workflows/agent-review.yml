@@ -9,7 +9,7 @@ on:
         required: true
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: read
   id-token: write
 concurrency:
   group: agent-review-${{ github.event.pull_request.number || inputs.pr }}
@@ -37,12 +37,19 @@ jobs:
       - if: steps.gate.outputs.enabled == 'true'
         uses: actions/checkout@v4
         with: { fetch-depth: 0 }
+      - name: Get a Review Agent app token
+        id: app
+        if: steps.gate.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REVIEW_AGENT_APP_ID }}
+          private-key: ${{ secrets.REVIEW_AGENT_PRIVATE_KEY }}
       - if: steps.gate.outputs.enabled == 'true'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Post as github-actions[bot]: the weekly agents open PRs as claude[bot], and GitHub forbids approving your own PR.
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Post as the Review Agent app: the weekly agents open PRs as claude[bot], and GitHub forbids approving your own PR.
+          github_token: ${{ steps.app.outputs.token }}
           allowed_bots: claude
           # Fork PRs never get here (job if, and the fork check on manual runs); same-repo branches need write access to push.
           restrict_untrusted_prs: false
@@ -78,7 +85,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || inputs.pr }}
+          REVIEWER: ${{ steps.app.outputs.app-slug }}[bot]
         run: |
           head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha)
-          count=$(gh api "repos/${{ github.repository }}/pulls/$PR/reviews" --jq "[.[] | select(.commit_id == \"$head\" and .user.login == \"github-actions[bot]\")] | length")
-          [ "$count" -gt 0 ] || { echo "::error::The agent finished without posting a review on $head"; exit 1; }
+          count=$(gh api "repos/${{ github.repository }}/pulls/$PR/reviews" --jq "[.[] | select(.commit_id == \"$head\" and .user.login == \"$REVIEWER\")] | length")
+          [ "$count" -gt 0 ] || { echo "::error::$REVIEWER posted no review on $head"; exit 1; }

@@ -1,9 +1,9 @@
 {
-	// The Agent review workflow posts as the Claude GitHub App.
+	// The Agent review workflow posts as github-actions[bot], separate from the claude[bot] author.
 	"reviewers": {
 		"low": [],
-		"medium": ["claude"],
-		"high": ["claude"]
+		"medium": ["github-actions"],
+		"high": ["github-actions"]
 	},
 	// Medium and high still need the owner; the agent review is an extra gate, not a replacement.
 	"humanApprovalFor": ["medium", "high"],

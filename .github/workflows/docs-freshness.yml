@@ -34,7 +34,7 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          claude_args: --allowedTools Bash,Read,Edit,Write,Glob,Grep
+          claude_args: --allowedTools Bash,Read,Edit,Write,Glob,Grep --disallowedTools "Edit(.github/**),Write(.github/**)"
           prompt: |
             You are the scheduled "Docs freshness" automation for this repository. Read AGENTS.md first.
             Compare the commits from the last 7 days with AGENTS.md, README.md, docs/primitives.md, docs/feature-map.md and docs/adr/. Fix statements those commits made wrong, and remove links to files that no longer exist. Do not add new prose beyond what a fix needs. If nothing is stale, stop without opening a PR.
@@ -42,3 +42,4 @@ jobs:
             ship-pr skill in .agents/skills/ship-pr/SKILL.md. Classify risk with docs/agents/risk-tiers.md.
             Only a low-risk PR may be merged by you, and only after CI is green; anything else stays open
             for the owner. Never use or create real financial data. If there is nothing to do, open nothing.
+            Never change files under .github/. If a fix needs that, describe the change in the PR or issue for the owner.

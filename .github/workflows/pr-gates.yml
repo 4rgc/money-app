@@ -58,16 +58,16 @@ jobs:
           pattern=$(paste -sd'|' <<'PAT'
           \b(import|from)\s+(socket|ssl|ftplib|smtplib|telnetlib|xmlrpc|requests|httpx|aiohttp|websockets?)\b
           \burllib\.(request|error)\b|\bfrom\s+urllib\s+import\b|\bhttp\.client\b|\bopen_connection\b|\bcreate_connection\b
-          \b(subprocess|os\.system|os\.popen|child_process|execSync|spawnSync)\b|\b__import__\b|\bimportlib\b|\b(eval|exec)\s*\(
+          subprocess|\bos\.(system|popen|exec\w*|spawn\w*|fork\w*)\b|\b(multiprocessing|ctypes|cffi|webbrowser|urllib3|child_process|execSync|spawnSync)\b|\b__import__\b|\bimportlib\b|\b(eval|exec)\s*\(
           \bXMLHttpRequest\b|\bWebSocket\b|\bsendBeacon\b|\bEventSource\b|\bimport\s*\(|\bnew\s+Image\b|\bwindow\.open\b|\blocation\.(href|assign|replace)\b
           \bfetch\s*\((?!\s*["'`]/(?!/))
-          0\.0\.0\.0|INADDR_ANY|["']::["']
+          0\.0\.0\.0|INADDR_ANY|["']::["']|\(\s*\(\s*(""|'')\s*,
           \b[a-z][a-z0-9+.-]*://(?!(127\.0\.0\.1|localhost|\[::1\])([:/"'`]|$))
           ["'`(=]\s*//[A-Za-z0-9-]
           <(img|script|iframe|link|form|object|embed|source|video|audio)\b[^>]*\b(src|href|action|data)\s*=
           PAT
           )
-          added=$(git diff -U0 pr-base...pr-head -- '*.py' '*.js' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.jsx' '*.html' '*.sh' \
+          added=$(git diff -U0 pr-base...pr-head -- '*.py' '*.js' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.jsx' '*.html' '*.css' '*.sh' \
             | grep -E '^\+' | grep -vE '^\+\+\+ (a/|b/|/dev/null)' || true)
           hits=$(printf '%s\n' "$added" | grep -nP "$pattern" || true)
           [ -z "$hits" ] && { echo "No new network, process or dynamic-code use."; exit 0; }

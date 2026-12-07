@@ -141,7 +141,7 @@ jobs:
         id: gate
         env:
           TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          APP_ID: ${{ vars.SECURITY_AGENT_APP_ID }}
+          APP_ID: ${{ vars.SECURITY_REVIEW_AGENT_APP_ID }}
         run: echo "enabled=$([ -n "$TOKEN" ] && [ -n "$APP_ID" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Refuse fork PRs on manual runs
         if: github.event_name == 'workflow_dispatch'
@@ -168,8 +168,8 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         uses: actions/create-github-app-token@v2
         with:
-          app-id: ${{ vars.SECURITY_AGENT_APP_ID }}
-          private-key: ${{ secrets.SECURITY_AGENT_PRIVATE_KEY }}
+          app-id: ${{ vars.SECURITY_REVIEW_AGENT_APP_ID }}
+          private-key: ${{ secrets.SECURITY_REVIEW_AGENT_PRIVATE_KEY }}
           permission-pull-requests: write
           permission-contents: read
       - if: steps.gate.outputs.enabled == 'true'

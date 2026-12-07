@@ -9,6 +9,7 @@ on:
       pr:
         description: Pull request number to review
         required: true
+        type: number
 permissions:
   contents: read
   pull-requests: read

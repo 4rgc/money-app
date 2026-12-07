@@ -18,12 +18,14 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       AUTHOR: ${{ github.event.pull_request.user.login }}
       OWNER: ${{ github.repository_owner }}
+      # Event values go through env, never straight into a script: a branch name may contain $(...).
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, persist-credentials: false }
       - name: Fetch the PR as refs pr-base and pr-head
         run: |
-          git fetch --no-tags origin "refs/heads/${{ github.event.pull_request.base.ref }}:refs/heads/pr-base" "refs/pull/$PR/head:refs/heads/pr-head"
+          git fetch --no-tags origin "refs/heads/$BASE_REF:refs/heads/pr-base" "refs/pull/$PR/head:refs/heads/pr-head"
           gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate \
             --jq '.[] | [.filename, (.previous_filename // ""), (.additions + .deletions)] | @tsv' > "$RUNNER_TEMP/files.tsv"
 

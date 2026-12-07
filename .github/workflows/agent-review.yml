@@ -107,8 +107,10 @@ jobs:
             Leave inline comments for specific problems. Then submit exactly one review with
             `gh pr review ${{ github.event.pull_request.number || inputs.pr }}`:
             - `--request-changes` if anything above fails, listing each problem;
-            - `--approve` only if the PR is low risk and nothing fails;
-            - `--comment` for a medium- or high-risk PR that passes: the owner merges those, not you.
+            - `--approve` only if the PR is low or medium risk and nothing fails;
+            - `--comment` for a high-risk PR that passes: the owner merges those, not you.
+            Medium means a two-way door that can't corrupt stored data. Anything that writes stored data
+            (write flows, API routes that write, review fields, rules, budgets, plans) is high.
             Keep the review body short: the tier you assessed, what you checked, and what you could not verify.
             If a command was denied, name the exact command so the workflow's allowed tools can be fixed.
             End the review body with:

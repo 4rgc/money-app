@@ -5,7 +5,7 @@ Every PR declares a risk tier in its System recap. The tier decides who may merg
 | Tier | Typical change | Merge |
 | --- | --- | --- |
 | low | Docs, tests, tooling, copy, frontend layout that changes no API call or stored value, refactors inside one primitive that keep its contract | Agent merges once CI and PR gates pass and both review agents approve |
-| medium | Changes a primitive's behaviour or contract, adds an API route or screen, changes a frontend write flow | The review agent comments instead of approving, so only the owner can merge |
+| medium | Two-way doors that can't corrupt stored data: changes a primitive's behaviour or contract without writing stored data, adds a read-only API route or screen | Same as low |
 | high | Anything on the list below | The review agent comments instead of approving, so only the owner can merge |
 
 The Agent review workflow (`.github/workflows/agent-review.yml`) runs from `main` and reviews every non-draft PR from this repo with two agents. The review agent requests changes when a PR misstates its tier, breaks an ADR, changes test expectations without saying why, or adds network access. The security agent assumes the author may be a hijacked agent and requests changes on anything that could send data out, run code on the owner's machine, steer other agents, hide what it does or weaken a safety net.
@@ -18,6 +18,7 @@ Always high risk, whatever the size of the diff:
 - import parsers and PayPal interpretation, including what counts as spending
 - any new network request, dependency that reaches the network, or change to the loopback and origin checks ([ADR 0001](../adr/0001-local-only.md))
 - writing or superseding an ADR
+- anything that writes stored data: frontend write flows, API routes that write, derived review fields, rules, budgets, plans ([ADR 0010](../adr/0010-revision-checked-writes.md))
 - CI workflows, GitHub App permissions, tokens and secrets (`.github/workflows/`, `.github/ship-pr.json`)
 
 ## Things agents must not do
@@ -29,7 +30,7 @@ Always high risk, whatever the size of the diff:
 - Count trades, transfers or contributions as spending.
 - Change owner-only paths (see PR gates below); describe the change in the PR or an issue instead.
 
-Door: a one-way door is a change that is hard to undo once it reaches the owner's data (migrations, stored formats, money semantics). Mark it `Door: one-way` in the PR; one-way doors are always high risk.
+Door: a one-way door is a change that is hard to undo once it reaches the owner's data (migrations, stored formats, money semantics, anything that writes stored data). Mark it `Door: one-way` in the PR; one-way doors are always high risk. A revert undoes a two-way door; it can't undo values already written to the owner's ledger.
 
 ## PR gates
 

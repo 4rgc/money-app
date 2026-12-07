@@ -107,8 +107,8 @@ jobs:
             Leave inline comments for specific problems. Then submit exactly one review with
             `gh pr review ${{ github.event.pull_request.number || inputs.pr }}`:
             - `--request-changes` if anything above fails, listing each problem;
-            - `--approve` if the PR is low or medium risk and nothing fails;
-            - `--comment` for a high-risk PR that passes: the owner approves those, not you.
+            - `--approve` only if the PR is low risk and nothing fails;
+            - `--comment` for a medium- or high-risk PR that passes: the owner merges those, not you.
             Keep the review body short: the tier you assessed, what you checked, and what you could not verify.
             If a command was denied, name the exact command so the workflow's allowed tools can be fixed.
             End the review body with:
@@ -202,11 +202,19 @@ jobs:
               harmless, and changes unrelated to the PR's stated intent.
             - Weakened safety nets: deleted or loosened tests, skipped checks, broadened file or network access.
             - Secrets or real financial data added to the repo.
+            - Any change to a security assumption, even one that looks correct: which host or port the server
+              binds, loopback, origin, token or CSRF checks, file paths and permissions the app reads or
+              writes, backup and restore, what is logged, subprocesses, parsing of uploaded files, and
+              anything ADR 0001 relies on. Look at defaults, constants, regexes and conditions closely: a
+              one-character change can open the app to the network.
 
+            Be adversarial: if a change could plausibly be the harmful version of itself, treat it as one.
             Leave inline comments on each finding. Then submit exactly one review with
             `gh pr review ${{ github.event.pull_request.number || inputs.pr }}`:
-            - `--request-changes` if you find anything above, or if you could not read the whole diff;
-            - `--approve` only if you read the whole diff and found nothing.
+            - `--request-changes` if you find something harmful or suspicious, or could not read the whole diff;
+            - `--comment` if the change touches a security assumption and you found nothing wrong with it:
+              say which assumption, so the owner decides;
+            - `--approve` only if you read the whole diff and it touches no security assumption.
             Keep the body short: what you looked at and any findings. End it with:
 
             ---

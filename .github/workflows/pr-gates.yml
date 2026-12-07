@@ -1,0 +1,72 @@
+name: PR gates
+# Hard limits on what an agent can merge. Runs from main (pull_request_target), so a PR can't change these
+# checks, and never runs the PR's code: the PR is only read through the API and as git refs.
+# The required check on main is the `gates` job.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      AUTHOR: ${{ github.event.pull_request.user.login }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Fetch the PR as refs pr-base and pr-head
+        run: |
+          git fetch --no-tags origin "refs/heads/${{ github.event.pull_request.base.ref }}:refs/heads/pr-base" "refs/pull/$PR/head:refs/heads/pr-head"
+          gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate \
+            --jq '.[] | [.filename, (.previous_filename // ""), (.additions + .deletions)] | @tsv' > "$RUNNER_TEMP/files.tsv"
+
+      # Big diffs hide things. Lockfiles don't count: dependency changes are owner-only anyway.
+      - name: At most 400 changed lines
+        if: ${{ !cancelled() }}
+        run: |
+          lines=$(awk -F'\t' '$1 !~ /(^|\/)package-lock\.json$/ { n += $3 } END { print n + 0 }' "$RUNNER_TEMP/files.tsv")
+          echo "Changed lines (excluding lockfiles): $lines"
+          [ "$lines" -le 400 ] || { echo "::error::$lines changed lines; split this PR into pieces of at most 400."; exit 1; }
+
+      # Files that run on the owner's machine outside the app, steer agents, or change what is installed.
+      - name: Only the owner may change owner-only paths
+        if: ${{ !cancelled() }}
+        run: |
+          pattern='^(\.github/|\.githooks/|\.claude/|\.agents/|scripts/|AGENTS\.md$|CLAUDE\.md$|\.nvmrc$|\.npmrc$|requirements[^/]*\.txt$|pyproject\.toml$|(frontend/)?package(-lock)?\.json$)'
+          files=$(cut -f1,2 "$RUNNER_TEMP/files.tsv" | tr '\t' '\n' | grep -E "$pattern" | sort -u || true)
+          if [ -z "$files" ]; then echo "No owner-only paths changed."; exit 0; fi
+          if [ "$AUTHOR" = "$OWNER" ]; then echo "The owner changed:"; echo "$files"; exit 0; fi
+          echo "::error::$AUTHOR may not change these; the owner must:"; echo "$files"; exit 1
+
+      # ADR 0001 (local-only) as code: new network, process or dynamic-code use goes to the owner.
+      - name: No new network or process access
+        if: ${{ !cancelled() }}
+        run: |
+          [ "$AUTHOR" = "$OWNER" ] && { echo "Owner PR; skipped."; exit 0; }
+          added=$(git diff -U0 pr-base...pr-head -- '*.py' '*.js' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.jsx' '*.html' '*.sh' | grep -E '^\+[^+]' || true)
+          hits=$(printf '%s\n' "$added" | grep -nP \
+            -e '\b(import|from)\s+(socket|ssl|ftplib|smtplib|telnetlib|xmlrpc|requests|httpx|aiohttp|websockets?)\b' \
+            -e '\burllib\.(request|error)\b|\bfrom\s+urllib\s+import\b|\bhttp\.client\b|\bopen_connection\b|\bcreate_connection\b' \
+            -e '\b(subprocess|os\.system|os\.popen|child_process|execSync|spawnSync)\b|\b__import__\b|\bimportlib\b|\b(eval|exec)\s*\(' \
+            -e '\bXMLHttpRequest\b|\bWebSocket\b|\bsendBeacon\b|\bEventSource\b|\bfetch\s*\(\s*[^)/"'"'"'`]|\bimport\s*\(' \
+            -e '0\.0\.0\.0|INADDR_ANY|["'"'"']::["'"'"']' \
+            -e '\b[a-z][a-z0-9+.-]*://(?!(127\.0\.0\.1|localhost|\[::1\])([:/"'"'"'`]|$))' || true)
+          [ -z "$hits" ] && { echo "No new network, process or dynamic-code use."; exit 0; }
+          echo "::error::New network, process or dynamic-code use needs the owner's review:"; echo "$hits"; exit 1
+
+      # Retrying until a reviewer gives in is easier than fooling it once, so a request for changes is final for agents.
+      - name: No reviewer has asked for changes
+        if: ${{ !cancelled() }}
+        run: |
+          [ "$AUTHOR" = "$OWNER" ] && { echo "Owner PR; skipped."; exit 0; }
+          asked=$(gh api "repos/$REPO/pulls/$PR/reviews?per_page=100" --paginate \
+            --jq '.[] | select(.state == "CHANGES_REQUESTED" and (.user.login == "4rgc-review-agent[bot]" or .user.login == "4rgc-security-agent[bot]")) | "\(.user.login) on \(.commit_id[:7])"')
+          [ -z "$asked" ] && { echo "No changes requested."; exit 0; }
+          echo "::error::A reviewer asked for changes, so the owner decides whether this merges:"; echo "$asked"; exit 1

@@ -7,7 +7,7 @@ Date: 2026-12-07
 
 Agents may merge low- and medium-risk PRs. Medium means a two-way door that can't corrupt stored data; anything that writes stored data is high risk and the owner merges it. An agent merge needs all of:
 
-- The `gates` check from `.github/workflows/pr-gates.yml`: at most 400 changed lines (lockfiles excluded); agent PRs don't touch owner-only paths (`.github/`, hooks, agent instructions, `scripts/`, dependency files), add network, subprocess or dynamic-code use, or come back after a review agent requested changes.
+- The `gates` check from `.github/workflows/pr-gates.yml`: at most 400 changed lines (lockfiles excluded); agent PRs don't touch owner-only paths (`.github/`, hooks, agent instructions, `scripts/`, dependency files, `.gitignore`, configs that run code), add network, subprocess or dynamic-code use, or come back after a review agent requested changes. The network check is a regex tripwire; deliberate obfuscation is the security agent's job.
 - Two approvals, in practice from the review agent and the security agent, each a separate GitHub App. Stale approvals are dismissed, and the last push must be approved by someone other than whoever pushed it.
 - `test` passing. Required checks accept results only from GitHub Actions.
 

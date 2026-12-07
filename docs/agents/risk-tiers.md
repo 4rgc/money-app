@@ -39,8 +39,8 @@ Why these gates exist: [ADR 0015](../adr/0015-agent-merge-gates.md).
 `.github/workflows/pr-gates.yml` runs from `main` on every PR and never runs the PR's code. Its `gates` job is a required check on `main`, so these hold whatever an agent writes:
 
 - At most 400 changed lines, lockfiles excluded. Split bigger changes.
-- Only the owner may change owner-only paths: `.github/`, `.githooks/`, `.claude/`, `.agents/`, `scripts/`, `AGENTS.md`, `CLAUDE.md`, dependency files (`package.json`, lockfiles, `requirements*.txt`, `pyproject.toml`) and `.nvmrc`/`.npmrc`.
-- In agent PRs, new network, subprocess or dynamic-code use, a non-loopback URL or a bind to all interfaces fails the check (ADR 0001). The owner reviews those.
+- Only the owner may change owner-only paths: `.github/`, `.githooks/`, `.claude/`, `.agents/`, `scripts/`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, dependency files (`package.json`, lockfiles, `requirements*.txt`, `pyproject.toml`), `.nvmrc`/`.npmrc`, `.gitignore`/`.gitattributes`, and build and test configs that run code (`vite`, `vitest`, `playwright`, `eslint` and similar `*.config.*` files).
+- In agent PRs, new network, request, subprocess or dynamic-code use, a non-loopback or protocol-relative URL, or a bind to all interfaces fails the check (ADR 0001), and the owner reviews it. This is a tripwire, not a proof: deliberate obfuscation can get past a regex, which is what the security agent looks for.
 - Once a review agent has asked for changes on an agent PR, it can't merge without the owner. Retrying until a reviewer gives in is easier than fooling it once.
 
 Merging also needs two approvals, from identities other than whoever pushed last: in practice the review agent and the security agent. The security agent withholds approval from any change to a security assumption, so those reach the owner too.

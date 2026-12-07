@@ -37,29 +37,39 @@ jobs:
           echo "Changed lines (excluding lockfiles): $lines"
           [ "$lines" -le 400 ] || { echo "::error::$lines changed lines; split this PR into pieces of at most 400."; exit 1; }
 
-      # Files that run on the owner's machine outside the app, steer agents, or change what is installed.
+      # Files that run on the owner's machine outside the app, steer agents, change what is installed or what git
+      # tracks (.gitignore keeps data/ out of commits), or configure tools that run code.
       - name: Only the owner may change owner-only paths
         if: ${{ !cancelled() }}
         run: |
-          pattern='^(\.github/|\.githooks/|\.claude/|\.agents/|scripts/|AGENTS\.md$|CLAUDE\.md$|\.nvmrc$|\.npmrc$|requirements[^/]*\.txt$|pyproject\.toml$|(frontend/)?package(-lock)?\.json$)'
+          pattern='^(\.github/|\.githooks/|\.claude/|\.agents/|scripts/|AGENTS\.md$|CLAUDE\.md$|\.nvmrc$|\.npmrc$|\.mcp\.json$|requirements[^/]*\.txt$|pyproject\.toml$|(frontend/)?package(-lock)?\.json$)|(^|/)\.git(ignore|attributes)$|(^|/)(vite|vitest|playwright|eslint|postcss|tailwind|babel|webpack|rollup)\.config\.[cm]?[jt]sx?$'
           files=$(cut -f1,2 "$RUNNER_TEMP/files.tsv" | tr '\t' '\n' | grep -E "$pattern" | sort -u || true)
           if [ -z "$files" ]; then echo "No owner-only paths changed."; exit 0; fi
           if [ "$AUTHOR" = "$OWNER" ]; then echo "The owner changed:"; echo "$files"; exit 0; fi
           echo "::error::$AUTHOR may not change these; the owner must:"; echo "$files"; exit 1
 
-      # ADR 0001 (local-only) as code: new network, process or dynamic-code use goes to the owner.
+      # A tripwire for ADR 0001 (local-only), not a proof: new network, request, process or dynamic-code use in an
+      # agent PR goes to the owner. Clever obfuscation can get past a regex; the security agent looks for that.
       - name: No new network or process access
         if: ${{ !cancelled() }}
         run: |
           [ "$AUTHOR" = "$OWNER" ] && { echo "Owner PR; skipped."; exit 0; }
-          added=$(git diff -U0 pr-base...pr-head -- '*.py' '*.js' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.jsx' '*.html' '*.sh' | grep -E '^\+[^+]' || true)
-          hits=$(printf '%s\n' "$added" | grep -nP \
-            -e '\b(import|from)\s+(socket|ssl|ftplib|smtplib|telnetlib|xmlrpc|requests|httpx|aiohttp|websockets?)\b' \
-            -e '\burllib\.(request|error)\b|\bfrom\s+urllib\s+import\b|\bhttp\.client\b|\bopen_connection\b|\bcreate_connection\b' \
-            -e '\b(subprocess|os\.system|os\.popen|child_process|execSync|spawnSync)\b|\b__import__\b|\bimportlib\b|\b(eval|exec)\s*\(' \
-            -e '\bXMLHttpRequest\b|\bWebSocket\b|\bsendBeacon\b|\bEventSource\b|\bfetch\s*\(\s*[^)/"'"'"'`]|\bimport\s*\(' \
-            -e '0\.0\.0\.0|INADDR_ANY|["'"'"']::["'"'"']' \
-            -e '\b[a-z][a-z0-9+.-]*://(?!(127\.0\.0\.1|localhost|\[::1\])([:/"'"'"'`]|$))' || true)
+          # GNU grep takes one -P pattern, so the alternatives are joined with |.
+          pattern=$(paste -sd'|' <<'PAT'
+          \b(import|from)\s+(socket|ssl|ftplib|smtplib|telnetlib|xmlrpc|requests|httpx|aiohttp|websockets?)\b
+          \burllib\.(request|error)\b|\bfrom\s+urllib\s+import\b|\bhttp\.client\b|\bopen_connection\b|\bcreate_connection\b
+          \b(subprocess|os\.system|os\.popen|child_process|execSync|spawnSync)\b|\b__import__\b|\bimportlib\b|\b(eval|exec)\s*\(
+          \bXMLHttpRequest\b|\bWebSocket\b|\bsendBeacon\b|\bEventSource\b|\bimport\s*\(|\bnew\s+Image\b|\bwindow\.open\b|\blocation\.(href|assign|replace)\b
+          \bfetch\s*\((?!\s*["'`]/(?!/))
+          0\.0\.0\.0|INADDR_ANY|["']::["']
+          \b[a-z][a-z0-9+.-]*://(?!(127\.0\.0\.1|localhost|\[::1\])([:/"'`]|$))
+          ["'`(=]\s*//[A-Za-z0-9-]
+          <(img|script|iframe|link|form|object|embed|source|video|audio)\b[^>]*\b(src|href|action|data)\s*=
+          PAT
+          )
+          added=$(git diff -U0 pr-base...pr-head -- '*.py' '*.js' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.jsx' '*.html' '*.sh' \
+            | grep -E '^\+' | grep -vE '^\+\+\+ (a/|b/|/dev/null)' || true)
+          hits=$(printf '%s\n' "$added" | grep -nP "$pattern" || true)
           [ -z "$hits" ] && { echo "No new network, process or dynamic-code use."; exit 0; }
           echo "::error::New network, process or dynamic-code use needs the owner's review:"; echo "$hits"; exit 1
 

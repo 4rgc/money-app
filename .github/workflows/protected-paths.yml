@@ -1,0 +1,24 @@
+name: Protected paths
+# Runs from main (pull_request_target), so a PR can't change this check. Required on main: only the
+# repository owner's PRs may change .github/, so an agent can't merge a change to workflows, tokens or reviewers.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+permissions:
+  pull-requests: read
+jobs:
+  github-dir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Only the owner may change .github/
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          files=$(gh api "repos/${{ github.repository }}/pulls/$PR/files?per_page=100" --paginate --jq '.[] | .filename, (.previous_filename // empty)' | grep '^\.github/' || true)
+          if [ -z "$files" ]; then echo "No changes under .github/."; exit 0; fi
+          if [ "$AUTHOR" = "$OWNER" ]; then echo "The owner changed:"; echo "$files"; exit 0; fi
+          echo "::error::$AUTHOR may not change .github/; only $OWNER can. Files:"; echo "$files"; exit 1

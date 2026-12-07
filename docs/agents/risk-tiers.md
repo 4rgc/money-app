@@ -34,6 +34,8 @@ Door: a one-way door is a change that is hard to undo once it reaches the owner'
 
 ## PR gates
 
+Why these gates exist: [ADR 0015](../adr/0015-agent-merge-gates.md).
+
 `.github/workflows/pr-gates.yml` runs from `main` on every PR and never runs the PR's code. Its `gates` job is a required check on `main`, so these hold whatever an agent writes:
 
 - At most 400 changed lines, lockfiles excluded. Split bigger changes.

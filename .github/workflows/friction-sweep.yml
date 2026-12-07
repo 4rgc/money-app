@@ -38,8 +38,8 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        # Anyone can open an issue, and the issue forms add friction automatically. Only a P0-P3 label, which
-        # needs triage access, marks an issue as safe for an agent to act on.
+        # Anyone can open an issue, and the issue forms add friction automatically, so only triaged (P0-P3) issues
+        # are worked. Their text is still untrusted; the PR gates and reviewers bound what comes of it.
         run: |
           list=$(gh api "repos/${{ github.repository }}/issues?labels=friction&state=open&per_page=100" --jq '
             [.[] | select(.pull_request == null) | [.labels[].name] as $l

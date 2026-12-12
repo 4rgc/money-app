@@ -121,6 +121,9 @@ export function ImportsScreen() {
         <div className="grid gap-4 sm:grid-cols-3">{(["date", "description", "amount"] as const).map(key =>
           <div key={key} className="min-w-0 space-y-2"><Label htmlFor={`import-${key}`}>{key === "date" ? "Date column" : key === "description" ? "Description column" : "Amount column"}</Label>
             <Input id={`import-${key}`} value={setup.mapping[key]} onChange={event => store.setMapping({ [key]: event.target.value })} /></div>)}</div>
+        <div className="space-y-2"><Label htmlFor="import-details">Details column (optional)</Label>
+          <Input id="import-details" value={setup.mapping.details ?? ""} onChange={event => store.setMapping({ details: event.target.value })} />
+          <p className="text-sm text-muted-foreground">A second text column, such as a sub-description or payee. It shows under the description, and rules and the PayPal check search it too.</p></div>
         <div className="space-y-2"><Label htmlFor="import-date-format">Date format</Label>
           <select id="import-date-format" className="w-full rounded border bg-background p-2 text-sm" value={setup.mapping.date_format}
             onChange={event => store.setMapping({ date_format: event.target.value })}>

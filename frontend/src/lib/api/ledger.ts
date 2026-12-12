@@ -39,6 +39,7 @@ export type Transaction = ReviewFields & {
   account: string
   date: string
   description: string
+  details: string
   amount_cents: number
   transaction_type?: TransactionKind
   transfer_status?: "unpaired" | "paired" | "legacy" | null
@@ -77,6 +78,7 @@ export type TransactionSource = {
     date: string
     description: string
     amount: string
+    details?: string
     date_format: string
     expense_positive: boolean
     institution?: string
@@ -110,6 +112,7 @@ export function parseTransactionSource(value: unknown): TransactionSource {
       date: text(mapping.date),
       description: text(mapping.description),
       amount: text(mapping.amount),
+      ...(mapping.details === undefined ? {} : { details: text(mapping.details) }),
       date_format: text(mapping.date_format),
       expense_positive: bool(mapping.expense_positive),
       ...(mapping.institution === undefined
@@ -192,6 +195,7 @@ export function parseTransaction(value: unknown): Transaction {
     account: text(item.account),
     date: text(item.date),
     description: text(item.description),
+    details: item.details === undefined ? "" : text(item.details),
     amount_cents: integer(item.amount_cents),
     ...transactionReviewFields({ ...item, kind: storedKind }),
     transaction_type: transactionType ?? storedKind,
@@ -328,6 +332,7 @@ export type GenericImportPreview = {
     account: string
     date: string
     description: string
+    details: string
     amount_cents: number
     possible_duplicate: boolean
   }[]
@@ -377,6 +382,7 @@ export function parseImportPreview(value: unknown): GenericImportPreview | PayPa
         account: text(row.account),
         date: text(row.date),
         description: text(row.description),
+        details: row.details === undefined ? "" : text(row.details),
         amount_cents: integer(row.amount_cents),
         possible_duplicate: bool(row.possible_duplicate),
       }

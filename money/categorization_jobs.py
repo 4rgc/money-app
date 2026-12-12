@@ -303,6 +303,7 @@ class CategorizationJobs:
     def _group_key(item, source):
         mapping = json.loads(item.get('mapping') or '{}') if source == 'ledger' else {}
         evidence = {'description': item['description'], 'location': item.get('location',''),
+                    **({'details': item['details']} if item.get('details') else {}),
                     'country': _country(item.get('country') or mapping.get('country')),
                     'account': item.get('account','') if source == 'ledger' else '',
                     'institution': mapping.get('institution',''),
@@ -381,7 +382,7 @@ class CategorizationJobs:
                     direction = 'outflow' if tx['amount_cents'] < 0 else 'inflow' if tx['amount_cents'] > 0 else 'zero'
                     rule_db = self._connect()
                     try:
-                        rule = merchant_rules.resolve(rule_db, tx['description'], account=tx['account'], institution=json.loads(tx['mapping']).get('institution',''))
+                        rule = merchant_rules.resolve(rule_db, tx['description'], account=tx['account'], institution=json.loads(tx['mapping']).get('institution',''), details=tx.get('details',''))
                     finally:
                         rule_db.close()
                     evidence.update(kind=tx['kind'],
@@ -1125,7 +1126,8 @@ class CategorizationJobs:
             rule = transfers.confirmed_type(
                 db, row['description'], row['account'], mapping.get('institution', ''),
                 evidence.get('source_type', ''), amount_cents=row['amount_cents'],
-                country=country, account_type=row['account_type'])
+                country=country, account_type=row['account_type'],
+                details=row.get('details', ''))
             if not rule:
                 continue
             category_rule = None

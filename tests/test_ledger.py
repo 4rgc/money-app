@@ -147,7 +147,7 @@ class SchemaMigrationTests(unittest.TestCase):
                 'date': '2026-01-01', 'description': 'Restaurant',
                 'amount_cents': -4255, 'category': 'Dining', 'kind': 'expense',
                 'irregular': True, 'group_name': 'Japan trip',
-                'review_version': 0, 'transaction_type': 'expense',
+                'review_version': 0, 'details': '', 'transaction_type': 'expense',
                 'transfer_status': None, 'paired_transaction_id': None,
             }
             expected_source = 'Date,Description,Amount\n2026-01-01,Restaurant,-42.55\n'

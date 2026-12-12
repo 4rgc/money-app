@@ -387,3 +387,17 @@ test("network loss after a write is uncertain and is never replayed", async () =
   assert.equal(result.status, "uncertain")
   assert.equal(calls, 1)
 })
+
+test("transactions carry optional details, empty when the response omits them", () => {
+  const transaction = {
+    id: 1, import_id: 1, source_row: 2, account: "Fictional account",
+    date: "2026-01-02", description: "POS PURCHASE", amount_cents: -450,
+    kind: "expense", category: "Dining", irregular: false, group_name: "",
+  }
+  assert.equal(parseTransaction(transaction).details, "")
+  assert.equal(
+    parseTransaction({ ...transaction, details: "Fictional Corner Cafe" }).details,
+    "Fictional Corner Cafe"
+  )
+  assert.throws(() => parseTransaction({ ...transaction, details: 7 }), ContractError)
+})

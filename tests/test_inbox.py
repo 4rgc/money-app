@@ -64,3 +64,44 @@ class InboxHTTPTests(HTTPFixture):
         found = self.inbox()['questions']
         self.assertEqual([(q['account'], q['settles_count']) for q in found],
                          [('Fictional PayPal', 1), ('Fictional PayPal two', 1)])
+
+    def seed_unreadable(self):
+        import sys
+        import subprocess
+        self.process.terminate()
+        self.process.wait(timeout=5)
+        env = {'PYTHONPATH': ':'.join(['.', 'tests']), 'PATH': '/usr/bin:/bin'}
+        subprocess.run([sys.executable, 'frontend/tests/support/seed_legacy_paypal.py', str(self.path),
+                        ], check=True, env=env, capture_output=True)
+        self.start_backend()
+
+    def test_unreadable_group_becomes_one_read_only_question_with_plain_rows(self):
+        self.seed_unreadable()
+        found = self.inbox()
+        self.assertEqual(found['count'], 1)
+        question = found['questions'][0]
+        self.assertEqual((question['kind'], question['title']),
+                         ('unreadable', "We couldn't read this PayPal activity"))
+        self.assertEqual(question['account'], 'Fictional legacy PayPal')
+        self.assertEqual(question['reason'], 'Unsupported legacy authorization combination.')
+        self.assertEqual(question['settles_count'], 2)
+        self.assertEqual([(r['type'], r['name'], r['amount'], r['currency'], r['status']) for r in question['rows']],
+                         [('Express Checkout Payment', 'Fictional Hazel goods', '-13.17', 'CAD', 'Completed'),
+                          ('General Authorization', 'Fictional Hazel goods', '-13.17', 'CAD', 'Completed')])
+        self.assertTrue(question['id'].startswith('unreadable:'))
+
+    def relabel_group(self, kind, reason):
+        import sqlite3
+        db = sqlite3.connect(self.path)
+        db.execute('UPDATE paypal_groups SET problem_kind=?', (kind,))
+        db.execute('UPDATE paypal_group_problems SET reason=?', (reason,))
+        db.commit()
+        db.close()
+
+    def test_missing_cad_and_funding_ties_are_not_unreadable(self):
+        self.seed_unreadable()
+        self.relabel_group('missing_cad_evidence', 'Foreign purchase has no CAD value.')
+        self.assertEqual(self.inbox()['count'], 0)
+        self.relabel_group('conflicting_relationships',
+                           'PayPal funding relationships conflict under the nearest-date policy.')
+        self.assertEqual(self.inbox()['count'], 0)

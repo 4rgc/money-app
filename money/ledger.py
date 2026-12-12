@@ -28,6 +28,24 @@ class TransactionSourceUnavailable(ValueError):
     """Retained legacy evidence cannot be read safely."""
 
 
+def group_evidence_rows(db, group_id):
+    """The retained statement rows behind one PayPal group, as headers and values."""
+    rows = []
+    for evidence in db.execute('''SELECT e.import_id,e.source_row,i.source,i.mapping
+        FROM paypal_group_evidence e JOIN imports i ON i.id=e.import_id
+        WHERE e.group_id=? ORDER BY e.import_id,e.source_row''', (group_id,)):
+        try:
+            from money.paypal import HEADERS
+            headers, records = read_statement(
+                evidence['source'].removeprefix('\ufeff'), set(HEADERS))
+            values = next(values for line, values in records if line == evidence['source_row'])
+        except (ValueError, StopIteration):
+            continue
+        rows.append({'import_id': evidence['import_id'], 'source_row': evidence['source_row'],
+                     'headers': headers, 'values': values})
+    return rows
+
+
 class Ledger:
     def __init__(self, path, merchant_index_path=None):
         self.merchant_index_path = str(merchant_index_path) if merchant_index_path else None
@@ -979,19 +997,7 @@ class Ledger:
             (group_id,)).fetchone()
         if not group:
             raise LookupError('PayPal group not found.')
-        rows = []
-        for evidence in self.db.execute('''SELECT e.import_id,e.source_row,i.source,i.mapping
-            FROM paypal_group_evidence e JOIN imports i ON i.id=e.import_id
-            WHERE e.group_id=? ORDER BY e.import_id,e.source_row''', (group_id,)):
-            try:
-                from money.paypal import HEADERS
-                headers, records = read_statement(
-                    evidence['source'].removeprefix('\ufeff'), set(HEADERS))
-                values = next(values for line, values in records if line == evidence['source_row'])
-            except (ValueError, StopIteration):
-                continue
-            rows.append({'import_id': evidence['import_id'], 'source_row': evidence['source_row'],
-                         'headers': headers, 'values': values})
+        rows = group_evidence_rows(self.db, group_id)
         transaction_ids = [row[0] for row in self.db.execute(
             'SELECT transaction_id FROM paypal_events WHERE group_id=? AND transaction_id IS NOT NULL',
             (group_id,))]

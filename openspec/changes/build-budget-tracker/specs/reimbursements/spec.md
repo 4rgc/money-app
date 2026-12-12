@@ -46,7 +46,7 @@ An allocation SHALL lower that expense's cost. Allocations SHALL NOT exceed the 
 - **THEN** it reads "Already paid back" and cannot be selected
 
 ### Requirement: Split a repayment in a list-and-detail editor
-Selecting several expenses SHALL open a split editor in the list-and-detail layout: expenses with search and checkboxes on the left, selected expenses with editable amounts and full, 1/2, 1/3 and 1/4 buttons on the right, and a running "Allocated $X of $Y, $Z left over (counts as income)". Amounts SHALL be prefilled in proportion to each expense's remaining cost, then adjusted by the owner.
+Selecting several expenses SHALL open a split editor in the list-and-detail layout: expenses with search and checkboxes on the left, selected expenses with editable amounts and full, 1/2, 1/3 and 1/4 buttons on the right, and a running "Allocated $X of $Y, $Z left over (counts as income)". Amounts SHALL be prefilled in proportion to each expense's remaining cost, with whole cents assigned by largest remainder so the allocations sum exactly to the repayment, then adjusted by the owner.
 
 #### Scenario: Split across several expenses
 - **WHEN** the owner selects several expenses for one repayment

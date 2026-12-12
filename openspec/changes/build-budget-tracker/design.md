@@ -372,7 +372,7 @@ Add failing fictional regressions at parser/service/HTTP and browser seams for e
 
 ## One inbox
 
-The one-inbox decisions are folded into this change by editing its requirements in place; they come from a proof of concept on fictional data whose text is `docs/poc-one-inbox/decisions.md` on branch `poc/one-inbox` (not on main; read it with `git show poc/one-inbox:docs/poc-one-inbox/decisions.md`). The `inbox` capability is new, and the other specs were rewritten where the inbox changes or replaces a requirement. Architecture questions below are not decided here.
+The one-inbox decisions are folded into this change by editing its requirements in place; they come from a proof of concept on fictional data recorded in [docs/poc-one-inbox/decisions.md](../../../docs/poc-one-inbox/decisions.md) (the proof-of-concept code itself stays on branch `poc/one-inbox`). The `inbox` capability is new, and the other specs were rewritten where the inbox changes or replaces a requirement. Architecture questions below are not decided here.
 
 Architecture decisions this section relies on, one sentence each:
 - [0016](../../../docs/adr/0016-derived-inbox.md): the inbox and automatic matches are derived, and only owner answers are stored.

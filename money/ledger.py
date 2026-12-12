@@ -613,8 +613,7 @@ class Ledger:
         for table, column, group_column in (
                 ('paypal_native_events', 'event_key', 'group_id'),
                 ('paypal_native_event_evidence', 'event_key', 'group_id'),
-                ('paypal_currency_matches', 'purchase_event_key', 'purchase_group_id'),
-                ('paypal_currency_matches', 'incoming_event_key', 'purchase_group_id')):
+                ('paypal_currency_matches', 'purchase_event_key', 'purchase_group_id')):
             self.db.execute(f'UPDATE {table} SET {column}=? WHERE {group_column}=? AND {column}=?',
                             (new_key, group_id, old_key))
         return {'transaction_id': earlier[0]['transaction_id']}

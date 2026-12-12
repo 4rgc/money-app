@@ -71,7 +71,7 @@ Source: `docs/poc-one-inbox/decisions.md`. Each ID appears once (S8-S18 were add
 | S14 | proposal.md | What Changes; replaced requirements removed across all specs, tasks 2.15/2.16 marked superseded | note |
 | S15 | inbox | Show what the app handled and let the owner undo it (the only place that defines undo; income-and-savings refers to it) | rewritten |
 | S16 | income-and-savings | Settle typed transfers by their type, "Previously confirmed Transfer records" scenario | rewritten |
-| S17 | local-operation | Navigate by task (merchant-label evaluation in the sample instance only; backup scenario removed) | rewritten |
+| S17 | local-operation | Navigate by task (merchant-label evaluation in the sample instance only). Back up the ledger through the browser: the "Optional review workspace is separate" scenario is removed because production no longer has that workspace; backup and restore and its other scenarios are unchanged | rewritten |
 | S18 | local-operation | Navigate by task (no `#review` redirect; old Review links not specified) | rewritten |
 | S19 | inbox | Show how many purchases wait for a file (also local-operation: Show PayPal purchases and their link status in Transactions) | new (replaces List purchases that wait for a file) |
 | S20 | inbox | Ask what a foreign purchase cost in CAD; Ask about PayPal charges that match nothing (scenarios on answers) | new |

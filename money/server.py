@@ -234,7 +234,7 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                         result = ledger.create_account(data['name'], data['operation_id'],
                                                        data.get('account_type', 'regular'))
                     elif parsed.path == '/api/commit':
-                        result = ledger.commit(data['token'], data['selected'])
+                        result = ledger.commit(data['token'], data['selected'], data.get('covers'))
                     elif parsed.path == '/api/update':
                         expected = data['expected']
                         if not isinstance(expected, dict):
@@ -486,6 +486,10 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                         raise ValueError('Provide one account ID and import digest.')
                     account_id = _bounded_int(query['account_id'][0], 'account_id', 1, 2**53 - 1)
                     return self.send(200, ledger.import_status(account_id, query['digest'][0]))
+                if parsed.path == '/api/imports/ranges':
+                    if parsed.query:
+                        raise ValueError('Import ranges does not accept filters.')
+                    return self.send(200, ledger.import_ranges())
                 if parsed.path == '/api/paypal/problems':
                     if parsed.query:
                         raise ValueError('PayPal problems does not accept filters.')

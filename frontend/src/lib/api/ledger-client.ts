@@ -1,6 +1,9 @@
 import {
   parseImportCommit,
   parseImportPreview,
+  parseImportRanges,
+  validCoveredRange,
+  type CoveredRange,
   parseMerchantResolution,
   parseMerchantRuleSave,
   parseMerchants,
@@ -126,7 +129,8 @@ export function createLedgerClient({ get, post }: Requests) {
         mapping,
       })
     },
-    commitImport: (token: string, selected: number[]) => {
+    importRanges: () => get("/api/imports/ranges", parseImportRanges),
+    commitImport: (token: string, selected: number[], covers?: CoveredRange) => {
       if (
         !token ||
         selected.length < 1 ||
@@ -138,7 +142,8 @@ export function createLedgerClient({ get, post }: Requests) {
         new Set(selected).size !== selected.length
       )
         throw new Error("Invalid import selection.")
-      return post("/api/commit", parseImportCommit, { token, selected })
+      if (covers && !validCoveredRange(covers)) throw new Error("Invalid covered range.")
+      return post("/api/commit", parseImportCommit, covers ? { token, selected, covers } : { token, selected })
     },
     updateTransaction: (
       id: number,

@@ -333,6 +333,36 @@ export type GenericImportPreview = {
   }[]
   already_imported: boolean
   adapter: "generic"
+  covers: CoveredRange
+}
+export type CoveredRange = { from: string; to: string }
+const isoDate = /^\d{4}-\d{2}-\d{2}$/
+export function validCoveredRange(range: CoveredRange): boolean {
+  const valid = (day: string) => isoDate.test(day) && new Date(`${day}T00:00:00Z`).toISOString().startsWith(day)
+  return valid(range.from) && valid(range.to) && range.from <= range.to
+}
+function parseCovers(value: unknown): CoveredRange {
+  const item = object(value)
+  const range = { from: text(item.from), to: text(item.to) }
+  if (!validCoveredRange(range)) throw new ContractError()
+  return range
+}
+export type ImportRange = {
+  import_id: number; account_id: number | null; account: string
+  covered_from: string; covered_to: string; inferred: boolean
+}
+export function parseImportRanges(value: unknown): ImportRange[] {
+  return array(value, (raw) => {
+    const item = object(raw)
+    const range = { from: text(item.covered_from), to: text(item.covered_to) }
+    if (!validCoveredRange(range)) throw new ContractError()
+    return {
+      import_id: integer(item.import_id),
+      account_id: item.account_id === null ? null : integer(item.account_id),
+      account: text(item.account), covered_from: range.from, covered_to: range.to,
+      inferred: bool(item.inferred),
+    }
+  })
 }
 export type PayPalImportPreview = {
   token: string
@@ -370,6 +400,7 @@ export function parseImportPreview(value: unknown): GenericImportPreview | PayPa
   return {
     ...common,
     adapter: "generic",
+    covers: parseCovers(item.covers),
     rows: array(item.rows, (raw) => {
       const row = object(raw)
       return {

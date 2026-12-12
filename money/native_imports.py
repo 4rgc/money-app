@@ -123,6 +123,7 @@ def commit_native(ledger, token, preview, selected):
             (preview['digest'], preview['account'], preview['source'],
              json.dumps(preview['mapping']), destination['id'])).lastrowid
         ledger.db.execute('INSERT INTO import_coverage VALUES(?,?)', (batch, json.dumps(dict(omitted))))
+        ledger._store_range_from_rows(batch, preview['rows'])
         for index in selected:
             row = preview['rows'][index]
             ledger.db.execute('''INSERT INTO currency_sources

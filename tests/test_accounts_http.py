@@ -80,7 +80,7 @@ class AccountHTTPTests(unittest.TestCase):
         status, preview, _ = self.request('POST', '/api/preview',
                                           {'source': source, 'account_id': account['id'], 'mapping': {}})
         self.assertEqual(status, 200)
-        self.assertEqual(set(preview), {'token', 'rows', 'already_imported'})
+        self.assertEqual(set(preview), {'token', 'rows', 'already_imported', 'covers'})
         self.assertEqual(preview['rows'][0]['account'], account['name'])
         self.assertEqual(self.request('POST', '/api/commit',
                                      {'token': preview['token'], 'selected': [0]})[:2],

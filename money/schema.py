@@ -2,7 +2,7 @@
 import sqlite3
 
 
-CURRENT_SCHEMA_VERSION = 15
+CURRENT_SCHEMA_VERSION = 16
 
 
 _FOUNDATION_TABLES = (
@@ -462,6 +462,25 @@ def _migrate_paypal_transfer_type(db):
                'RENAME TO confirmed_transaction_type_rules')
 
 
+_ISO_DATE = "'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
+
+
+def _migrate_import_ranges(db):
+    """Store the date range each import covers; older imports get an inferred one."""
+    db.execute(f'''CREATE TABLE IF NOT EXISTS import_ranges (
+        import_id INTEGER PRIMARY KEY REFERENCES imports(id),
+        covered_from TEXT NOT NULL CHECK(covered_from GLOB {_ISO_DATE}),
+        covered_to TEXT NOT NULL CHECK(covered_to GLOB {_ISO_DATE}),
+        inferred INTEGER NOT NULL DEFAULT 0 CHECK(inferred IN (0,1)),
+        CHECK(covered_from <= covered_to))''')
+    db.execute('''INSERT OR IGNORE INTO import_ranges(import_id, covered_from, covered_to, inferred)
+        SELECT import_id, min(row_date), max(row_date), 1 FROM (
+            SELECT import_id, date AS row_date FROM transactions
+            UNION ALL SELECT import_id, source_date FROM currency_sources)
+        GROUP BY import_id''')
+    _validate_foreign_keys(db)
+
+
 def _validate_foreign_keys(db):
     violations = db.execute('PRAGMA foreign_key_check').fetchall()
     if violations:
@@ -563,6 +582,10 @@ def migrate(db):
         from money.currency_storage import migrate_holidays
         _apply(db, (), 15, migrate_holidays)
         version = 15
+
+    if version == 15:
+        _apply(db, (), 16, _migrate_import_ranges)
+        version = 16
 
     if version != CURRENT_SCHEMA_VERSION:
         raise sqlite3.DatabaseError('Database schema migration did not reach the current version.')

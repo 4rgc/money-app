@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label"
 import { Alert } from "@/components/ui/alert"
 import { ScrollRegion } from "@/components/shared/ScrollRegion"
 import { formatCadCents } from "@/lib/money/cad"
+import { validCoveredRange } from "../../lib/api/ledger.ts"
 import { useImportsSession } from "./session"
 import { PreviewRows } from "./PreviewRows"
 import { AccountSetup } from "./AccountSetup"
@@ -44,7 +45,8 @@ export function ImportsScreen() {
     else void store.retryAccountCreation()
   }
   const previousStep = useRef(step)
-  useEffect(() => { void store.loadAccounts() }, [store])
+  useEffect(() => { void store.loadAccounts(); void store.loadRanges() }, [store])
+  const covers = store.covers()
   useEffect(() => {
     if (previousStep.current !== step) heading.current?.focus()
     previousStep.current = step
@@ -176,6 +178,17 @@ export function ImportsScreen() {
         </details>
         {preview.already_imported && <Alert>This file was already imported for this account. Exact replay is blocked. {finalWarning}</Alert>}
         <p>{selected.length} selected · {preview.rows.length - selected.length} skipped · {preview.rows.length} source rows</p>
+         {covers && step >= 2 && <fieldset disabled={locked || step === 3} className="space-y-2">
+          <legend className="font-medium">This file covers</legend>
+          <div className="flex flex-wrap items-center gap-2">
+            <Label htmlFor="covers-from">From</Label>
+            <Input id="covers-from" type="date" className="w-auto" value={covers.from} onChange={event => store.setCovers({ from: event.target.value })} />
+            <Label htmlFor="covers-to">to</Label>
+            <Input id="covers-to" type="date" className="w-auto" value={covers.to} onChange={event => store.setCovers({ to: event.target.value })} />
+          </div>
+          <p className="text-sm text-muted-foreground">Prefilled from the first and last row dates. Change it if the statement covers more days than its rows show.</p>
+          {!validCoveredRange(covers) && <Alert variant="destructive">Enter both dates, with the first on or before the last.</Alert>}
+        </fieldset>}
          {step === 2 && <>
           <p className="text-sm text-muted-foreground">Possible historical overlaps start unchecked; select only if they are real additional purchases. Identical purchases within this file remain distinct. Check normalized dates and signed CAD amounts.</p>
           <PreviewRows preview={preview} selected={selected} disabled={locked || preview.already_imported} toggle={index => store.toggle(index)} />
@@ -194,11 +207,20 @@ export function ImportsScreen() {
       {step >= 2 && !preview && !operation && !state.notice && <p>No valid preview. Go back to Mapping and preview the current setup.</p>}
       <div className="flex flex-wrap gap-2">
          {step > 0 && <Button variant="outline" className="min-h-11" onClick={() => store.back()}>Back</Button>}
-         {step < 3 && <Button className="min-h-11" disabled={!!busy || locked || (step === 2 && (!preview || preview.already_imported))}
+         {step < 3 && <Button className="min-h-11" disabled={!!busy || locked || (step === 2 && (!preview || preview.already_imported || (!!covers && !validCoveredRange(covers))))}
            onClick={() => void store.continue()}>{busy === "preview" ? "Loading preview…" : "Continue"}</Button>}
           {step === 3 && preview && <Button className="min-h-11 whitespace-normal" disabled={!!busy || locked || preview.already_imported || !selected.length}
            onClick={() => void store.commit()}>{busy === "commit" ? "Importing…" : preview.adapter === "paypal" ? "Import all groups atomically" : "Import selected rows"}</Button>}
       </div>
+    </section>
+    <section aria-labelledby="covered-ranges" className="space-y-2">
+      <h2 id="covered-ranges" className="text-lg font-semibold">Covered dates</h2>
+      {state.rangesState === "error" && <Alert variant="destructive">Covered dates could not be loaded. <Button variant="outline" onClick={() => void store.loadRanges()}>Retry</Button></Alert>}
+      {state.rangesState === "ready" && !state.ranges.length && <p className="text-sm text-muted-foreground">No imports yet.</p>}
+      {state.ranges.length > 0 && <ul className="divide-y rounded border">{state.ranges.map(range => <li key={range.import_id} className="flex flex-wrap justify-between gap-2 p-2 text-sm">
+        <span className="break-words">{range.account}</span>
+        <span>{range.covered_from} to {range.covered_to}{range.inferred ? " (inferred)" : ""}</span>
+      </li>)}</ul>}
     </section>
     {step === 0 && <AccountRules accounts={state.accounts} listState={state.accountList} suggestedAccountId={setup.adapter === "generic" ? setup.accountId : null} />}
   </div>

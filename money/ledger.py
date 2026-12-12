@@ -6,7 +6,7 @@ import secrets
 import sqlite3
 import time
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from money.schema import migrate
@@ -267,12 +267,14 @@ class Ledger:
         if len(self.previews) >= 10:
             self.previews.pop(next(iter(self.previews)))
         token = secrets.token_urlsafe(24)
+        dates = sorted(row['date'] for row in rows)
+        covers = {'from': dates[0], 'to': dates[-1]}
         self.previews[token] = dict(rows=rows, source=source, account=account, mapping=m,
-                                    account_id=destination['id'], digest=digest,
+                                    account_id=destination['id'], digest=digest, covers=covers,
                                     revision=revision, created=time.monotonic())
         visible_keys=('source_row','account','date','description','amount_cents','possible_duplicate')
         return dict(token=token, rows=[{k:row[k] for k in visible_keys} for row in rows],
-                    already_imported=replay)
+                    already_imported=replay, covers=covers)
 
     @staticmethod
     def _parse_statement_rows(fields, records, m, account):
@@ -382,12 +384,44 @@ class Ledger:
         return {'token': token, 'already_imported': replay, 'adapter': 'paypal',
                 'adapter_version': paypal.VERSION, 'groups': visible_groups, 'counts': counts}
 
+    def _store_range_from_rows(self, batch, rows):
+        dates = sorted(row['date'] for row in rows)
+        self.db.execute('INSERT INTO import_ranges(import_id,covered_from,covered_to) VALUES(?,?,?)',
+                        (batch, dates[0], dates[-1]))
+
+    @staticmethod
+    def _covered_range(covers, default):
+        """Validate a declared covered range; fall back to the previewed one."""
+        if covers is None:
+            return default
+        if (not isinstance(covers, dict) or set(covers) != {'from', 'to'}
+                or any(not isinstance(covers[k], str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', covers[k])
+                       for k in covers)):
+            raise ValueError('Covered range needs a from and a to date as YYYY-MM-DD.')
+        try:
+            first, last = (date.fromisoformat(covers[k]) for k in ('from', 'to'))
+        except ValueError as e:
+            raise ValueError('Covered range holds a date that does not exist.') from e
+        if first > last:
+            raise ValueError('Covered range must start on or before its end.')
+        return {'from': covers['from'], 'to': covers['to']}
+
+    def import_ranges(self):
+        """The date range each import covers, per account, oldest first."""
+        return [{'import_id': r['import_id'], 'account_id': r['account_id'], 'account': r['account'],
+                 'covered_from': r['covered_from'], 'covered_to': r['covered_to'],
+                 'inferred': bool(r['inferred'])}
+                for r in self.db.execute('''SELECT i.id AS import_id, i.account_id, i.account,
+                    r.covered_from, r.covered_to, r.inferred
+                    FROM import_ranges r JOIN imports i ON i.id=r.import_id
+                    ORDER BY i.account, r.covered_from, r.covered_to, i.id''')]
+
     def account_revision(self, account):
         destination = accounts.by_name(self.db, account)
         return self.db.execute('SELECT max(id) FROM imports WHERE account_id=?',
                                (destination['id'] if destination else None,)).fetchone()[0]
 
-    def commit(self, token, selected):
+    def commit(self, token, selected, covers=None):
         if not isinstance(token, str):
             raise ValueError('Provide a preview token.')
         p = self.previews.get(token)
@@ -397,6 +431,9 @@ class Ledger:
                 or any(type(i) is not int or i < 0 or i >= len(p['rows']) for i in selected)
                 or len(set(selected)) != len(selected)):
             raise ValueError('Select valid, distinct rows.')
+        if covers is not None and 'covers' not in p:
+            raise ValueError('Only statement previews take a declared covered range.')
+        covers = self._covered_range(covers, p.get('covers'))
         if p.get('adapter') == 'paypal':
             if set(selected) != set(range(len(p['rows']))):
                 raise ValueError('PayPal import must commit every preview group together.')
@@ -423,6 +460,8 @@ class Ledger:
                 (p['digest'], p['account'], p['source'], json.dumps(p['mapping']),
                  destination['id'])).lastrowid
             self.db.execute('INSERT INTO import_coverage VALUES(?,?)', (batch, json.dumps(dict(omitted))))
+            self.db.execute('INSERT INTO import_ranges(import_id,covered_from,covered_to) VALUES(?,?,?)',
+                            (batch, covers['from'], covers['to']))
             batch_transfer_ids, batch_paypal_transfer_ids = self._store_statement_rows(
                 p, selected, batch, destination)
             if batch_transfer_ids:
@@ -556,6 +595,7 @@ class Ledger:
                  json.dumps(preview['mapping']), destination['id'])).lastrowid
             self.db.execute('INSERT INTO import_coverage VALUES(?,?)',
                              (batch, '{}'))
+            self._store_range_from_rows(batch, preview['rows'])
             occurrence = Counter()
             affected_groups = []
             for group in preview['rows']:

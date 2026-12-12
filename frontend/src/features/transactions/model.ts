@@ -78,10 +78,14 @@ export const emptyKnowledge: KnowledgeForm = {
   institution: "", alwaysReview: false, includeCategory: false,
 }
 
+// Mirrors PRECISION in money/conversion_rules.py: JPY has no minor unit.
+const minorDigits: Record<string, number> = { CAD: 2, USD: 2, EUR: 2, GBP: 2, JPY: 0 }
 export function formatMinor(minor: number, currency: string): string {
-  const absolute = Math.abs(minor)
-  const digits = `${Math.trunc(absolute / 100)}.${String(absolute % 100).padStart(2, "0")}`
-  return `${minor < 0 ? "-" : ""}${digits} ${currency}`
+  const digits = minorDigits[currency] ?? 2
+  const absolute = BigInt(Math.abs(minor)), unit = 10n ** BigInt(digits)
+  const text = digits === 0 ? `${absolute}`
+    : `${absolute / unit}.${(absolute % unit).toString().padStart(digits, "0")}`
+  return `${minor < 0 ? "-" : ""}${text} ${currency}`
 }
 export type AmountDisplay = {
   cad: string; label: "converted" | "no rate" | null; original: string | null; rateDate: string | null

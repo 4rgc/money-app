@@ -448,3 +448,9 @@ test("ordinary CAD rows show only the CAD amount", () => {
   assert.equal(shown.label, null)
   assert.equal(shown.original, null)
 })
+
+test("a yen row shows its whole-unit amount, not hundredths", () => {
+  const shown = amountDisplay(row(4, { amount_cents: -455, original_currency: "JPY",
+    original_amount_minor: -500, cad_basis: "converted", cad_rate_date: "2026-11-24" }))
+  assert.equal(shown.original, "-500 JPY")
+})

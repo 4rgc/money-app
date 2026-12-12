@@ -237,15 +237,23 @@ jobs:
   # instead (approvals required: 0). It passes only when both review apps approved the PR's current head commit, so
   # a later push needs fresh approvals. Both apps are separate from the implement agent app that pushes, so neither
   # can approve its own push. High-risk PRs fail here because the review agent comments instead of approving; the
-  # owner merges those.
+  # owner merges those. Reviews are posted by the two jobs above, so this runs after them; a review submitted any
+  # other way needs a new push or a manual review run to update the check.
   approvals:
     needs: [review, security]
-    if: >-
-      ${{ always() && github.event_name == 'pull_request_target' && !github.event.pull_request.draft
-      && github.event.pull_request.head.repo.full_name == github.repository }}
+    # Runs on every pull_request_target event, even when a review job was skipped: a skipped required check counts
+    # as passing on GitHub, so this job must always report, and fail instead of skipping.
+    if: ${{ always() && github.event_name == 'pull_request_target' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Only same-repo, ready PRs can pass
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          [ "$HEAD_REPO" = "${{ github.repository }}" ] || { echo "::error::PR from $HEAD_REPO; agents don't review forks, so the owner merges it."; exit 1; }
+          [ "$DRAFT" != "true" ] || { echo "::error::Draft PR; this check runs again when it's marked ready."; exit 1; }
       - name: Both review agents approved the head commit
         env:
           GH_TOKEN: ${{ github.token }}

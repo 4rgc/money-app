@@ -1,6 +1,6 @@
 # 0015: Agent merges pass hard gates and two reviewers
 
-Status: accepted
+Status: superseded by 0021
 Date: 2026-12-07
 
 ## Decision

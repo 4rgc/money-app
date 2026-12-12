@@ -419,6 +419,15 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(self.l.summary()['omitted_count'], 2)
         self.assertEqual(self.l.summary()['total_cents'], 2000)
 
+    def test_import_omissions_helper_reports_every_import(self):
+        self.assertEqual(self.l.import_omissions(), [])
+        preview = self.l.preview('Date,Description,Amount\n2026-01-01,Shop,-20\n2026-02-01,Shop,-50\n',
+                                 'Amex', {})
+        self.l.commit(preview['token'], [0])
+        self.assertEqual([json.loads(item) for item in self.l.import_omissions()], [{'2026-02': 1}])
+        self.l.db.execute('DELETE FROM import_coverage')
+        self.assertEqual(self.l.import_omissions(), [None])
+
     def test_csv_rejects_bare_quotes_and_accepts_large_unmapped_field(self):
         with self.assertRaisesRegex(ValueError, 'Row 2: malformed'):
             self.l.preview('Date,Description,Amount\n2026-01-01,Coffee"Shop,-12.34\n', 'Amex', {})

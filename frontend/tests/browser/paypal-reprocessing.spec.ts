@@ -3,11 +3,13 @@ import { writeFile } from "node:fs/promises"
 import { operationId, postJson } from "./planning-helpers"
 import { lifecycleContrast } from "./lifecycle-contrast"
 
-test("explicit retained-evidence re-evaluation resolves an old group and clears only its underlying notification", async ({ shell }) => {
+const inboxLink = (page: import("@playwright/test").Page) => page.getByRole("link", { name: /^Inbox/ }).first()
+
+test("explicit retained-evidence re-evaluation resolves an old group and clears only its underlying inbox question", async ({ shell }) => {
   const group = await shell.seedLegacyPayPal()
   const before = await (await shell.api.get(`${shell.productionUrl}/api/paypal/groups?id=${group}`)).json()
   await shell.page.goto(`${shell.productionUrl}/#review?paypal-group=${group}`)
-  await expect(shell.page.getByRole("button", { name: "Notifications (1)", exact: true })).toBeVisible()
+  await expect(inboxLink(shell.page)).toHaveAccessibleName("Inbox (1 open)")
   await expect(shell.page.getByText("Earlier interpretation needs review", { exact: true })).toBeVisible()
   const controls = shell.page.getByRole("region", { name: "Re-evaluate retained PayPal evidence", exact: true })
   await controls.getByRole("button", { name: "Preview retained-evidence re-evaluation", exact: true }).click()
@@ -20,10 +22,12 @@ test("explicit retained-evidence re-evaluation resolves an old group and clears 
   await controls.getByRole("checkbox").check()
   await controls.getByRole("button", { name: "Re-evaluate this retained group", exact: true }).click()
   await expect(shell.page.getByLabel("PayPal re-evaluation status", { exact: true })).toContainText("1 resolved; 0 still unresolved")
-  await expect(shell.page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible()
   await expect(shell.page.getByText(/Linked transaction records: 1/)).toBeVisible()
   expect((await (await shell.api.get(`${shell.productionUrl}/api/transactions`)).json())).toHaveLength(1)
   expect((await (await shell.api.get(`${shell.productionUrl}/api/paypal/groups?id=${group}`)).json()).rows).toEqual(before.rows)
+  await shell.page.goto(`${shell.productionUrl}/#inbox`)
+  await expect(shell.page.getByRole("article", { name: "We couldn't read this PayPal activity" })).toHaveCount(0)
+  await expect(shell.page.getByRole("article").getByRole("heading", { level: 2 })).toHaveText(/^What category is /)
 })
 
 test("missing CAD remains a single honest problem after repeated explicit re-evaluation", async ({ shell }) => {
@@ -38,11 +42,12 @@ test("missing CAD remains a single honest problem after repeated explicit re-eva
     await expect(shell.page.getByText("Missing authoritative CAD evidence", { exact: true })).toBeVisible()
     await expect(controls.getByRole("checkbox")).toHaveCount(0)
   }
-  await expect(shell.page.getByRole("button", { name: "Notifications (1)", exact: true })).toBeVisible()
   const problems = await (await shell.api.get(`${shell.productionUrl}/api/paypal/problems`)).json()
   expect(problems.problems).toHaveLength(1)
   expect(problems.problems[0].problem_kind).toBe("missing_cad_evidence")
   expect((await (await shell.api.get(`${shell.productionUrl}/api/transactions`)).json())).toEqual([])
+  await shell.page.goto(`${shell.productionUrl}/#inbox`)
+  await expect(shell.page.getByRole("status").filter({ hasText: "Nothing needs your answer." })).toBeVisible()
 })
 
 test("lost re-evaluation reply stays globally locked through navigation until exact receipt recovery", async ({ shell }, info) => {
@@ -87,11 +92,11 @@ test("changed financial baseline rejects re-evaluation and preserves the retaine
   expect(groupAfter.transaction_ids).toHaveLength(0)
 })
 
-test("failed notification refresh retains stale problems until an explicit successful read", async ({ shell }) => {
+test("a failed background inbox count keeps the last count until the next visit reads it", async ({ shell }) => {
   const group = await shell.seedLegacyPayPal()
   await shell.page.goto(`${shell.productionUrl}/#review?paypal-group=${group}`)
-  await expect(shell.page.getByRole("button", { name: "Notifications (1)", exact: true })).toBeVisible()
-  await shell.page.route("**/api/paypal/problems", route => route.fulfill({
+  await expect(inboxLink(shell.page)).toHaveAccessibleName("Inbox (1 open)")
+  await shell.page.route("**/api/inbox", route => route.fulfill({
     status: 503, contentType: "application/json", body: JSON.stringify({ error: "fictional refresh failure" }),
   }))
   const controls = shell.page.getByRole("region", { name: "Re-evaluate retained PayPal evidence", exact: true })
@@ -99,14 +104,15 @@ test("failed notification refresh retains stale problems until an explicit succe
   await controls.getByRole("checkbox").check()
   await controls.getByRole("button", { name: "Re-evaluate this retained group", exact: true }).click()
   await expect(shell.page.getByLabel("PayPal re-evaluation status", { exact: true })).toContainText("1 resolved")
-  await shell.page.getByRole("button", { name: "Notifications (check failed)", exact: true }).click()
-  const notifications = shell.page.getByRole("region", { name: "PayPal processing problems", exact: true })
-  await expect(notifications.getByText(/could not be refreshed/)).toBeVisible()
-  await expect(notifications.getByRole("link", { name: "Inspect retained group" })).toHaveCount(1)
-  await expect(notifications.getByText("No unresolved PayPal processing problems.", { exact: true })).toHaveCount(0)
-  await shell.page.unroute("**/api/paypal/problems")
-  await notifications.getByRole("button", { name: "Refresh", exact: true }).click()
-  await expect(notifications.getByText("No unresolved PayPal processing problems.", { exact: true })).toBeVisible()
+  await expect(inboxLink(shell.page)).toHaveAccessibleName("Inbox (1 open)")
+  await expect(shell.page.getByRole("alert").filter({ hasText: "Inbox unavailable" })).toHaveCount(0)
+  await shell.page.goto(`${shell.productionUrl}/#inbox`)
+  await expect(shell.page.getByRole("alert").filter({ hasText: "Inbox unavailable" })).toBeVisible()
+  await shell.page.unroute("**/api/inbox")
+  await shell.page.getByRole("button", { name: "Retry", exact: true }).click()
+  await expect(shell.page.getByRole("status").filter({ hasText: "1 question open." })).toBeVisible()
+  await expect(shell.page.getByRole("article", { name: "We couldn't read this PayPal activity" })).toHaveCount(0)
+  await expect(shell.page.getByRole("article").getByRole("heading", { level: 2 })).toHaveText(/^What category is /)
 })
 
 test("an old tab cannot publish a pre-restore re-evaluation preview into the replaced workspace", async ({ shell }) => {

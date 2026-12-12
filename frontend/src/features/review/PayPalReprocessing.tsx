@@ -17,7 +17,7 @@ export function PayPalReprocessingControls({ group }: { group: PayPalGroupDetail
     {entry.message && <p role="alert">{entry.message}</p>}
     {entry.preview && <div className="space-y-3">
       <p className="wrap-anywhere text-sm">Requested policy: {entry.preview.interpretation_version}. Preview for this group: {entry.preview.processed} to process, {entry.preview.unchanged} already current, {entry.preview.resolved} newly resolved, {entry.preview.remaining} still unresolved; {entry.preview.created_transactions} new merchant transactions.</p>
-      <p className="text-sm text-muted-foreground">Raw imports and protected decisions remain intact. Understood funding may be reconciled; report contributions and notifications update together.</p>
+      <p className="text-sm text-muted-foreground">Raw imports and protected decisions remain intact. Understood funding may be reconciled; report contributions and inbox questions update together.</p>
       <label style={{ outlineColor: "var(--foreground)" }} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-sm py-2 text-sm focus-within:outline-2">
         <input className="mt-1 size-5 shrink-0 accent-primary" type="checkbox" disabled={busy} checked={entry.confirmed}
           onChange={event => store.confirm(group.id, event.target.checked)} />

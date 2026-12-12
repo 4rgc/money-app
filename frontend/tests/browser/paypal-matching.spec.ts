@@ -251,7 +251,7 @@ test("lost reply with nothing saved: the exact operation is absent and the choic
   await expect(page.getByRole("button", { name: "Preview what changes", exact: true })).toBeEnabled()
 })
 
-test("a charge in the purchase's own currency clears matching but keeps the missing CAD value visible", async ({ shell }, info) => {
+test("a charge in the purchase's own currency clears matching but keeps the missing CAD value visible", async ({ shell }) => {
   const { page, productionUrl: url } = shell
   const world = await seedWorld(shell)
   const usdCard = await addUsdCard(shell)
@@ -279,14 +279,7 @@ test("a charge in the purchase's own currency clears matching but keeps the miss
   expect(after.cad_amount_cents).toBeNull()
   expect(after.conditions).toContain("cad_value_unavailable")
   expect(after.conditions).not.toContain("matching_needed")
-  await page.getByRole("button", { name: /^Notifications/ }).click()
-  const tray = page.getByRole("region", { name: "PayPal processing problems", exact: true })
-  await expect(tray).toContainText("CAD value unavailable. The purchase itself is recognized.")
-  await expect(tray).toContainText("Choosing a charge cannot fix this on its own")
-  await expect(tray.getByRole("region", { name: "PayPal purchases needing action" })).toContainText("needs a category")
-  await expect(tray.getByRole("region", { name: "PayPal purchases needing action" })).not.toContainText("Waiting for you to choose an account charge")
-  await page.screenshot({ path: info.outputPath("fictional-matching-notifications-usd-1440.png") })
-  await tray.getByRole("link", { name: "See purchases without a CAD value" }).click()
+  await page.goto(`${url}/#review?paypal-purchases=cad_unavailable`)
   await expect(page.getByRole("heading", { name: "CAD value unavailable (1)" })).toBeVisible()
   await expect(page.getByText(/matching a CAD charge supplies the amount, matching a charge in the purchase's own currency does not/)).toBeVisible()
 })
@@ -415,34 +408,16 @@ test("keyboard, 44px targets, scrolling, zoom and both themes across 320, 768 an
   await page.setViewportSize({ width: 1440, height: 900 })
 })
 
-test("Notifications lists purchases waiting for a charge, reads current state, and opens the purchase in Review", async ({ shell }, info) => {
+test("a purchase waiting for a charge opens from its Review link and reads without writing", async ({ shell }) => {
   const { page, productionUrl: url } = shell
   const world = await seedWorld(shell)
   await importPayPal(shell, world, purchaseRows())
   await importCharges(shell, world, [{ date: "2017-01-04", description: "Amex Harbor Cafe order", amount: "-15.00" }])
+  const purchase = await onlyPurchase(shell)
   const writes: string[] = []
   page.on("request", request => { if (request.method() === "POST") writes.push(request.url()) })
-  await page.goto(`${url}/#overview`)
-  await page.getByRole("button", { name: /^Notifications/ }).click()
-  const tray = page.getByRole("region", { name: "PayPal processing problems", exact: true })
-  const section = tray.getByRole("region", { name: "PayPal purchases needing action" })
-  await expect(section).toContainText("Waiting for you to choose an account charge (1)")
-  await expect(section).toContainText("1 PayPal purchase needs a category")
-  for (const [width, scheme] of [[1440, "light"], [320, "dark"]] as const) {
-    await page.setViewportSize({ width, height: 800 })
-    await page.emulateMedia({ colorScheme: scheme })
-    await expectNoPageOverflow(page)
-    for (const link of await section.getByRole("link").all()) await expectTapTarget(link)
-    await page.screenshot({ path: info.outputPath(`fictional-matching-notifications-${width}-${scheme}.png`) })
-  }
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await section.getByRole("link", { name: /^Choose the charge for Fictional Harbor Cafe, USD 10.00 on Jan 4, 2017/ }).click()
+  await page.goto(`${url}/#review?paypal-purchase=${purchase.group_id}:${purchase.event_key}`)
   await expect(page.getByRole("heading", { name: "Match Fictional Harbor Cafe" })).toBeFocused()
   await expect(page.getByRole("region", { name: "Ranked account charges", exact: true }).getByRole("listitem")).toHaveCount(1)
-  expect(writes).toEqual([])
-  await page.getByRole("button", { name: /^Notifications/ }).click()
-  await page.getByRole("link", { name: "Inspect retained group" }).click()
-  await expect(page.getByRole("heading", { name: "Retained PayPal group", exact: true })).toBeVisible()
-  await expect(page.getByRole("link", { name: "Review matching for Fictional Harbor Cafe" })).toBeVisible()
   expect(writes).toEqual([])
 })

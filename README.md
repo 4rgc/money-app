@@ -67,7 +67,7 @@ precedence. This is not a category or a confirmed funding match.
 Working source also provides **Preview retained-evidence
 re-evaluation** from a retained group's inspector. Review its policy and projected
 effects, then explicitly confirm. Missing CAD evidence remains unresolved; browsing
-does not dismiss notifications. If a reply is lost, use **Check exact re-evaluation
+does not dismiss inbox questions. If a reply is lost, use **Check exact re-evaluation
 operation**, including after navigation, rather than resubmitting. The release
 upgrade does not itself reprocess retained groups; confirmation remains explicit.
 See [PayPal verification and recovery](docs/paypal-verification.md) for supported
@@ -82,7 +82,7 @@ an existing bank Expense/category decision and its imported PayPal purchase.
 It is available in the approved preview release. Refresh old tabs before use;
 the upgrade invalidated their previous workspace identity.
 
-1. If the PayPal lifecycle is still unsupported, inspect Notifications and preview
+1. If the PayPal lifecycle is still unsupported, inspect the retained group and preview
    retained-evidence re-evaluation first. Missing CAD evidence cannot be guessed.
 2. Reload reconciliation inventory and inspect a bank charge. Missing, tied,
    already-used or linked funding remains explained rather than forced.
@@ -223,7 +223,7 @@ For a coordinated upgrade, stop the app, copy the database to a private location
 
 Working source uses schema 15. Under **Imports > Foreign-currency charges**, save a conversion rule per bank or card account (billing currency, Bank of Canada rate, fee, rounding). Rules are explicit and revisioned; nothing is guessed. **Refresh rates** is the only network action in this feature: it downloads the public Bank of Canada rate table and holiday list and sends no account names, dates or amounts. Dates the Bank did not publish use the last published rate; dates after the latest rate use the Bank's official holiday list, which covers upcoming holidays only. Stored rates keep working offline, and a failed refresh leaves them unchanged.
 
-A PayPal purchase in another currency is matched to one account charge within 24 hours (one calendar day when a time is missing) and under 50 cents from the expected amount. Anything less certain appears in **Review > PayPal purchases** and Notifications, where you choose a charge, preview the change and confirm it. Matching never changes existing categories, Transfers or allocations. A USD match leaves the CAD value unavailable, and reports mark that coverage incomplete. Before upgrading a ledger, back it up as described above. See [PayPal currency verification](docs/paypal-currency-verification.md).
+A PayPal purchase in another currency is matched to one account charge within 24 hours (one calendar day when a time is missing) and under 50 cents from the expected amount. Anything less certain appears in **Review > PayPal purchases**, where you choose a charge, preview the change and confirm it. Matching never changes existing categories, Transfers or allocations. A USD match leaves the CAD value unavailable, and reports mark that coverage incomplete. Before upgrading a ledger, back it up as described above. See [PayPal currency verification](docs/paypal-currency-verification.md).
 
 #### Transfers
 

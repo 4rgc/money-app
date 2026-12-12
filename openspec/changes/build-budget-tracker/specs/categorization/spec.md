@@ -375,16 +375,16 @@ Single and bulk answers SHALL expose the applicable learning state. "Remember fo
 - **WHEN** a single or bulk confirmation learns an eligible reusable rule
 - **THEN** all waiting questions are re-evaluated under existing safeguards and the result distinguishes directly confirmed items from rule-resolved items, including those elsewhere in the inbox
 
-### Requirement: Preserve review drafts and recover consequential failures
-The UI SHALL key drafts and selections by source and stable item identity, retain baseline revisions, prevent duplicate in-flight submissions and preserve unrelated drafts and edits made after submission. Late fetch/mutation responses SHALL NOT replace newer state. Conflict and uncertain-write errors SHALL remain visible with recovery actions; the UI SHALL reconcile uncertain writes rather than automatically replay them.
+### Requirement: Preserve answer drafts and recover consequential failures
+The UI SHALL key drafts and selections by stable item identity, retain baseline revisions, prevent duplicate in-flight submissions and preserve unrelated drafts and edits made after submission. Late fetch/mutation responses SHALL NOT replace newer state. Conflict and uncertain-write errors SHALL remain visible with recovery actions; the UI SHALL reconcile uncertain writes rather than automatically replay them.
 
 #### Scenario: Edit while another confirmation completes
-- **WHEN** an unrelated confirmation refreshes the queue after the user has edited another item
+- **WHEN** an unrelated answer refreshes the inbox after the owner has edited another item
 - **THEN** that item's draft remains intact and stale responses cannot replace newer choices
 
 #### Scenario: Saved state changed elsewhere
 - **WHEN** a cross-tab or worker change invalidates a submitted baseline
-- **THEN** the attempted write conflicts, the user's draft is retained for comparison and the UI offers reload/review rather than overwriting the newer saved decision
+- **THEN** the attempted write conflicts, the owner's draft is retained for comparison and the UI offers a reload rather than overwriting the newer saved decision
 
 ### Requirement: Correct saved rules in a dedicated workflow
 The Rules screen SHALL expose the active source, saved category/type, exact/branch scope, aliases and evidence. Category, scope, disable, delete and alias corrections SHALL retain the preview-and-confirm contract and distinguish pending, automatically derived and protected impacts. Changing any correction input SHALL invalidate the preview immediately; late or stale previews SHALL NOT enable Apply.

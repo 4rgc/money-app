@@ -1,41 +1,15 @@
 ## ADDED Requirements
 
-### Requirement: Provide a temporary PayPal reconciliation workspace
-The system SHALL expose a temporary page with bounded snapshot-bound inventory, source disclosures, before/after spending/category effects and explicit confirmation. Loading, empty, stale, conflict and unknown-outcome states SHALL be distinct. Pending/uncertain writes SHALL retain global conflicting-write locks across navigation and recover by exact-operation receipts without automatic replay or persistent browser financial storage.
+### Requirement: Recover inbox answers without replay
+Links between PayPal purchases and bank charges SHALL be made automatically when unambiguous and otherwise through inbox questions. Pending or uncertain writes SHALL retain global conflicting-write locks across navigation and recover by exact-operation receipts without automatic replay or persistent browser financial storage.
 
-#### Scenario: Inspect and cancel a reconciliation
-- **WHEN** a user browses candidates, opens original rows or cancels a preview
+#### Scenario: Inspect and postpone a question
+- **WHEN** a user browses candidate charges, opens original rows or chooses Later on a question
 - **THEN** financial records and rules remain unchanged, and keyboard focus and full evidence remain reachable in narrow/enlarged layouts and both themes
 
-#### Scenario: Reconciliation reply is lost
-- **WHEN** confirmation commits but its reply is lost
-- **THEN** recovery verifies the exact submitted operation before unlocking, survives navigation and process restart through the saved receipt, and does not infer success from equal categories or a visible pair alone
-
-### Requirement: Notify unresolved PayPal processing problems
-The system SHALL expose actionable PayPal conditions in a top-bar Notifications pop-out, distinguishing unsupported interpretation, account-based matching review, conflicting relationships and unavailable CAD valuation. Each entry SHALL explain the actual unresolved condition and open its evidence or review action. Entries SHALL reflect current unresolved state across navigation and restart and clear only when their underlying condition is resolved.
-
-#### Scenario: Unknown or conflicting PayPal evidence
-- **WHEN** PayPal processing encounters an unsupported lifecycle, missing required interpretation evidence or conflicting candidates it cannot resolve
-- **THEN** the group remains Unresolved and a corresponding error entry appears in Notifications with a route to inspect its evidence
-
-#### Scenario: Normal pending work is not an error
-- **WHEN** a supported group resolves by same-timestamp evidence, a merchant needs ordinary category review, or an understood funding movement only awaits an absent bank counterpart
-- **THEN** no unsupported-processing error is created for that condition; the new account-based matching path may separately require actionable review for zero or multiple qualifying outgoing charges
-
-#### Scenario: New evidence resolves the problem
-- **WHEN** later imported evidence or a valid explicit correction resolves an unresolved group's processing problem
-- **THEN** the error entry clears based on the resolved state rather than merely because the pop-out was opened, without automatically replaying an uncertain financial write
-
-### Requirement: Keep notifications accessible without hiding critical errors
-The Notifications control and pop-out SHALL have accessible labels, visible focus, keyboard operation, meaningful empty/loading/failure states and focus restoration. The pop-out SHALL remain usable at narrow widths and 200% zoom in both OS themes. PayPal notifications SHALL supplement rather than replace existing persistent conflict, recovery and workflow-error controls.
-
-#### Scenario: Inspect a notification using a keyboard
-- **WHEN** the user opens Notifications, activates a problem entry or closes the pop-out with a keyboard
-- **THEN** the relevant evidence remains reachable, closing restores meaningful focus and no financial decision or dismissal is inferred from browsing
-
-#### Scenario: Notification refresh fails
-- **WHEN** loading current unresolved notifications fails
-- **THEN** the pop-out offers retry and distinguishes stale entries from a verified empty state while existing workflow recovery remains accessible
+#### Scenario: Answer reply is lost
+- **WHEN** an answer commits but its reply is lost
+- **THEN** recovery verifies the exact submitted operation before unlocking, survives navigation and process restart through the saved receipt, and does not infer success from equal categories or a visible link alone
 
 ### Requirement: Keep financial data local
 The system SHALL perform parsing, categorization and storage on the desktop without transmitting financial data externally. The initial web server SHALL bind only to loopback, reject cross-origin writes and serve no third-party assets.
@@ -74,7 +48,7 @@ The frontend SHALL use Vite, React, strict TypeScript, shadcn/ui and Tailwind, w
 - **THEN** it is displayed as text rather than executed, and production assets and shadcn interactions work under the tested production content security policy
 
 ### Requirement: Navigate by task
-The system SHALL provide Overview, Budgets, Recurring payments, Review, Transactions, Imports and Rules screens as their real workflows ship. Advanced SHALL contain optional merchant-label evaluation, diagnostics and Backup and restore. Navigation SHALL identify the current screen and preserve existing hash-entry links. Unimplemented capabilities SHALL NOT appear as working features.
+The system SHALL provide Overview, Budgets, Recurring payments, Inbox, Transactions, Imports and Rules screens as their real workflows ship. Advanced SHALL contain diagnostics and Backup and restore; merchant-label evaluation SHALL exist only in the sample instance and the production instance SHALL NOT show it. Navigation SHALL identify the current screen and preserve hash-entry links for the screens that exist. Unimplemented capabilities SHALL NOT appear as working features.
 
 #### Scenario: Open an existing link
 - **WHEN** the user opens or refreshes a supported existing hash-entry link
@@ -87,9 +61,9 @@ The system SHALL provide Overview, Budgets, Recurring payments, Review, Transact
 ### Requirement: Provide accessible adaptive interaction states
 The system SHALL provide keyboard-operable controls, visible focus, labeled inputs, accessible overlay titles and focus restoration. It SHALL follow OS light/dark preference, respect reduced motion and supplement status colors with text. Critical content/actions SHALL remain reachable at 320px width and 200% zoom, with full-text access to long evidence.
 
-#### Scenario: Operate review with a keyboard
+#### Scenario: Operate the inbox with a keyboard
 - **WHEN** the user opens details, changes a category, confirms and closes an overlay using the keyboard
-- **THEN** controls are reachable, focus stays visible and returns to a meaningful queue item or queue control after the confirmed item leaves
+- **THEN** controls are reachable, focus stays visible and returns to a meaningful inbox item or inbox control after the answered question leaves
 
 #### Scenario: Narrow layout and long evidence
 - **WHEN** the viewport narrows or text is enlarged with a long mixed-script description
@@ -125,11 +99,7 @@ The Rules screen SHALL search merchant names, saved descriptions and aliases, ca
 - **THEN** the saved rule remains searchable when every term matches, regardless of case or Unicode width
 
 ### Requirement: Preserve Rules search context and selection
-Ledger and prepared-sample queries SHALL remain separate in the current browser session; sample query state SHALL be bound to its prepared-source hash. Filtering SHALL preserve a selected rule, its unsaved edits and its existing preview when the selected rule is filtered out.
-
-#### Scenario: Keep ledger and sample search state separate
-- **WHEN** the user switches between ledger rules and prepared-sample rules or changes the prepared source hash
-- **THEN** the respective query state does not leak across contexts or sample hashes
+Filtering SHALL preserve a selected rule, its unsaved edits and its existing preview when the selected rule is filtered out.
 
 #### Scenario: Filter out the selected rule
 - **WHEN** the active query no longer matches the selected saved rule
@@ -159,10 +129,6 @@ The system SHALL offer a local browser backup/download workflow producing a cons
 #### Scenario: Back up while the ledger uses WAL
 - **WHEN** the user requests a backup with committed activity in the current database
 - **THEN** the downloaded snapshot includes all committed state consistently, passes integrity and foreign-key checks and does not omit transactions merely because they remain in a WAL file
-
-#### Scenario: Optional review workspace is separate
-- **WHEN** a main-ledger backup does not contain the optional merchant-label workspace and prepared source
-- **THEN** the UI explicitly discloses that exclusion and the matched-pair recovery requirement rather than claiming a complete backup of those separate decisions
 
 ### Requirement: Preview and validate restoration
 Restore SHALL validate a bounded uploaded package in private staging, including manifest, checksum, safe entries, database integrity, foreign keys and version compatibility. Preview SHALL identify replacement implications without modifying current data. Unsupported newer versions SHALL reject; supported older migrations SHALL run only in staging before confirmation.
@@ -224,7 +190,7 @@ The Rules screen SHALL provide distinctly labeled Delete and Pause/Disable actio
 - **THEN** controls have accessible names and visible focus, confirmation is explicit, and after deletion focus returns to a useful rule-list or search control rather than disappearing with the deleted item
 
 ### Requirement: Preserve rule inspection context and honest states
-Rule transaction views SHALL distinguish loading, verified empty, failure and stale membership, offer safe retry and preserve selected source/rule/view/page and unrelated drafts in session memory. Narrow and enlarged layouts SHALL keep full evidence, pagination and correction actions reachable. Sample evidence SHALL be labeled distinctly from ledger purchases.
+Rule transaction views SHALL distinguish loading, verified empty, failure and stale membership, offer safe retry and preserve selected source/rule/view/page and unrelated drafts in session memory. Narrow and enlarged layouts SHALL keep full evidence, pagination and correction actions reachable.
 
 #### Scenario: Rule inspection request fails
 - **WHEN** loading or refreshing a rule's transactions fails after prior evidence was displayed
@@ -235,11 +201,11 @@ Rule transaction views SHALL distinguish loading, verified empty, failure and st
 - **THEN** source/rule/view/page context and unrelated correction drafts remain available without automatically applying a rule or storing financial payloads persistently
 
 ### Requirement: Explain distinct PayPal processing conditions
-PayPal inspection and report coverage SHALL distinguish unsupported lifecycle, conflicting relationships, matching review and missing CAD valuation. A supported native payment SHALL NOT be labeled unsupported solely because no CAD conversion occurred. Consistent bookkeeping and ordinary exact-CAD movements awaiting counterparts SHALL NOT create processing errors. Inspection SHALL NOT dismiss a problem, guess a value or reprocess data.
+PayPal inspection and report coverage SHALL distinguish unsupported lifecycle, conflicting relationships, matching questions and missing CAD valuation. A supported native payment SHALL NOT be labeled unsupported solely because no CAD conversion occurred. Consistent bookkeeping and ordinary exact-CAD movements awaiting counterparts SHALL NOT create processing errors. Inspection SHALL NOT dismiss a problem, guess a value or reprocess data.
 
 #### Scenario: Foreign-only funding lacks CAD evidence
 - **WHEN** retained evidence establishes a native-currency purchase and incoming bank funds without authoritative CAD cost evidence
-- **THEN** inspection separates its supported payment interpretation and current matching state from the CAD-value-needed condition, retaining source activity without claiming that matching or an expected exchange rate supplies actual CAD value
+- **THEN** inspection separates its supported payment interpretation and current matching state from the missing actual CAD value, which counts at the estimate marked "about", retaining source activity without claiming that matching or an expected exchange rate supplies actual CAD value
 
 #### Scenario: Supported evidence becomes fully understood
 - **WHEN** successful reprocessing resolves a formerly unsupported authorization or withdrawal relationship
@@ -268,10 +234,10 @@ User-facing reconciliation SHALL name the merchant event **PayPal purchase**, th
 - **THEN** each role uses the agreed terminology alongside original evidence, without vague references such as "the bank" or implying that all records are separate purchases
 
 ### Requirement: Compute current outgoing-charge candidates on demand
-Opening or refreshing matching review SHALL compute candidates from current transactions, account rules and local dated rates regardless of import order. Results SHALL be bounded and stably paginated under a financial/rule/rate/workspace snapshot, not frozen at PayPal import. Ranking SHALL use absolute time distance, then absolute amount difference in the charged currency. Display ties SHALL NOT establish financial uniqueness.
+Every import and the opening or refreshing of a matching question SHALL compute candidates from current transactions, account rules and local dated rates regardless of import order. Results SHALL be bounded and stably paginated under a financial/rule/rate/workspace snapshot, not frozen at PayPal import. Ranking SHALL use absolute time distance, then absolute amount difference in the charged currency. Display ties SHALL NOT establish financial uniqueness.
 
 #### Scenario: Bank charges arrive after PayPal import
-- **WHEN** a later bank import adds candidate charges before the user opens or refreshes review
+- **WHEN** a later bank import adds candidate charges before the user opens or refreshes the question
 - **THEN** those current charges participate in matching and ranking without reimporting PayPal or relying on the old import-time candidate list
 
 #### Scenario: PayPal arrives after bank charges
@@ -282,25 +248,59 @@ Opening or refreshing matching review SHALL compute candidates from current tran
 - **WHEN** candidates tie or an imported source lacks a usable timestamp
 - **THEN** stable identity may break display-order ties but cannot establish financial uniqueness, and date-only sources disclose their coarser precision without invented times
 
-#### Scenario: Review shows alternatives outside automatic limits
+#### Scenario: Question shows alternatives outside automatic limits
 - **WHEN** zero or multiple charges qualify for automatic matching
-- **THEN** review exposes compatible alternatives ranked by time and value difference with automatic-limit/protection explanations, actual and expected amounts, account, dates, original rows and a real preview/select action
+- **THEN** the inbox question lists compatible alternatives ranked by time and value difference, with the percent off and days apart, actual and expected amounts, account, dates, original rows and a real select action
 
 ### Requirement: Revalidate current candidates before matching confirmation
-Matching preview and confirmation SHALL bind selected records, competing candidates, account rules, local rates, protected relationships and workspace revisions. An import or relevant change affecting results SHALL invalidate an older preview and require refresh. Navigation SHALL retain selection intent and unrelated drafts without presenting stale candidates as current. Uncertain writes SHALL retain conflicting-write locks and recover by exact-operation receipts, not replay.
+An open matching question and its answer SHALL bind selected records, competing candidates, account rules, local rates, protected relationships and workspace revisions. An import or relevant change affecting results SHALL invalidate an older preview and require refresh. Navigation SHALL retain selection intent and unrelated drafts without presenting stale candidates as current. Uncertain writes SHALL retain conflicting-write locks and recover by exact-operation receipts, not replay.
 
 #### Scenario: Another import adds a second qualifying charge
-- **WHEN** a preview identified one qualifying charge and a later import adds another before confirmation
-- **THEN** the old preview is rejected and current review shows the new ambiguity instead of silently confirming the previously unique candidate
+- **WHEN** a question showed one qualifying charge and a later import adds another before the answer saves
+- **THEN** the answer is rejected and the question shows the new ambiguity instead of silently saving the previously unique candidate
 
-#### Scenario: Account rule changes while review is open
-- **WHEN** the applicable fee, currency, rate/date policy or rate evidence changes after preview
-- **THEN** expected values and candidates must be recomputed and the old financial preview cannot be confirmed
+#### Scenario: Account rule changes while a question is open
+- **WHEN** the applicable fee, currency, rate/date policy or rate evidence changes while a question is open
+- **THEN** expected values and candidates must be recomputed and the old answer cannot be saved
 
 #### Scenario: Matching resolves but CAD valuation remains missing
-- **WHEN** a supported native-currency match is saved without actual CAD settlement evidence
-- **THEN** only the matching condition clears; the distinct CAD-value-needed notification and affected CAD report coverage remain visible
+- **WHEN** a card-converted purchase's match is saved without actual CAD settlement evidence
+- **THEN** only the matching condition clears; the distinct "What did X cost in CAD?" question and the "about" marking on affected totals remain
+- **AND** when the payer is an account kept in a foreign currency, the purchase counts at that day's Bank of Canada rate marked "converted" and no question exists
 
 #### Scenario: Matching write is pending or its reply is lost
-- **WHEN** confirmation is in flight or the client cannot determine its outcome
+- **WHEN** an answer is in flight or the client cannot determine its outcome
 - **THEN** conflicting-write locks remain active and recovery verifies the exact operation receipt without replay or inferring success from an equal amount
+
+### Requirement: Show PayPal purchases and their link status in Transactions
+Transactions SHALL list transactions with their original source rows, offer a filter for PayPal purchases, show a link status per PayPal purchase (settled, waiting for a file, no charge found, paid from an account you don't import, or needs an answer) with a separate amount label (none, "about" or "converted"), and open a detail view with the link evidence. There SHALL be no separate Payments screen.
+
+#### Scenario: Filter PayPal purchases
+- **WHEN** the owner filters Transactions to PayPal purchases
+- **THEN** each purchase shows one link status and, where it applies, the amount label "about" or "converted"
+
+#### Scenario: Open the link evidence
+- **WHEN** the owner opens a PayPal purchase's detail
+- **THEN** it shows the linked charge or why none is linked, the incoming bank funds, the dates and the original PayPal and statement rows
+
+### Requirement: Show the inbox question count on its navigation link
+The Inbox navigation link SHALL show the number of open questions. There SHALL be no top-bar notifications pop-out; every condition that needs an answer is an inbox question.
+
+#### Scenario: Count follows the inbox
+- **WHEN** an import adds two questions or an answer removes one
+- **THEN** the count on the Inbox link changes to match the open questions
+
+#### Scenario: No open questions
+- **WHEN** nothing needs an answer
+- **THEN** the Inbox link shows no count
+
+### Requirement: Run samples as a separate instance
+Prepared sample data and fictional data SHALL run as a separate instance with separate database files, a staging instance beside the production one. The production instance SHALL NOT show sample sources, and the real data path SHALL NOT be used for samples.
+
+#### Scenario: Production never shows samples
+- **WHEN** the owner opens any screen of the production instance
+- **THEN** no sample source, sample workspace or sample judgment appears
+
+#### Scenario: Sample run uses its own files
+- **WHEN** the staging instance runs on fictional data
+- **THEN** it reads and writes only its own database files and never opens the production database

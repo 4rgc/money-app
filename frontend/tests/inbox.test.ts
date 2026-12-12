@@ -41,3 +41,22 @@ test("unreadable impact counts the PayPal rows held out of totals", () => {
   const [found] = parseInbox({ questions: [unreadable], count: 1 }).questions
   assert.equal(impactText(found, cents => `$${cents / 100}`), "Keeps 2 PayPal rows out of your totals")
 })
+
+test("a background count refresh cannot supersede a visit that is still loading", async () => {
+  const pending: Array<(body: unknown) => void> = []
+  globalThis.fetch = (() => new Promise<Response>(resolve => {
+    pending.push(body => {
+      const response = new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
+      Object.defineProperty(response, "url", { value: "http://127.0.0.1/api/inbox" })
+      resolve(response)
+    })
+  })) as typeof fetch
+  const { refreshInbox, inboxState } = await import("../src/features/inbox/store.ts")
+  const visit = refreshInbox(true)
+  const background = refreshInbox()
+  assert.equal(pending.length, 1)
+  pending[0]({ questions: ["a", "b"].map(question), count: 2 })
+  await Promise.all([visit, background])
+  assert.equal(inboxState().questions.length, 2)
+  assert.equal(inboxState().count, 2)
+})

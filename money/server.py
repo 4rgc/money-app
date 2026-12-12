@@ -222,6 +222,8 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                         # The only request that reaches the public network; it carries no ledger data.
                         from money.exchange_rates import ExchangeRates
                         result = ExchangeRates(ledger.db, provider=rates_provider, clock=rates_clock).refresh()
+                        from money import foreign_rows
+                        result['foreign_rows_valued'] = foreign_rows.revalue(ledger)
                     elif parsed.path == '/api/accounts/conversion-rules':
                         from money.conversion_rules import save_rule
                         if parsed.query:

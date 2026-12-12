@@ -20,7 +20,7 @@ class NativeImportTests(unittest.TestCase):
         self.source = 'Date,Description,Amount\n2026-11-24,Fictional native charge,-16.49\n'
         self.service = CurrencyCorrections(self.ledger, 'fictional-native-workspace')
 
-    def test_explicit_usd_mapping_retains_native_value_without_cad_transaction(self):
+    def test_explicit_usd_mapping_retains_native_value_and_marks_the_missing_rate(self):
         preview = self.ledger.preview(
             self.source, account_id=self.account['id'], mapping={'currency': 'USD'})
         self.assertEqual(preview['rows'][0]['currency'], 'USD')
@@ -28,7 +28,9 @@ class NativeImportTests(unittest.TestCase):
         self.assertIsNone(preview['rows'][0]['amount_cents'])
         self.assertEqual(self.ledger.transactions(), [])
         self.assertEqual(self.ledger.commit(preview['token'], [0]), {'imported': 1})
-        self.assertEqual(self.ledger.transactions(), [])
+        row, = self.ledger.transactions()
+        self.assertEqual((row['amount_cents'], row['cad_basis'], row['original_currency'],
+                          row['original_amount_minor']), (0, 'unavailable', 'USD', -1649))
         native = self.ledger.db.execute('SELECT * FROM currency_sources').fetchone()
         self.assertEqual((native['currency'], native['precision'], native['amount_minor']), ('USD', 2, -1649))
         digest = hashlib.sha256((self.account['name'] + '\0' + self.source).encode()).hexdigest()

@@ -88,7 +88,7 @@ class CurrencySchemaTests(unittest.TestCase):
                 try:
                     self.assertEqual(self.snapshot(ledger.db), self.before)
                     self.assertEqual(self.reports(ledger), self.before_reports)
-                    self.assertEqual(ledger.db.execute('PRAGMA user_version').fetchone()[0], 15)
+                    self.assertEqual(ledger.db.execute('PRAGMA user_version').fetchone()[0], 16)
                     for table in TABLES:
                         self.assertEqual(ledger.db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0], 0)
                     for table in ('fx_holiday_batches', 'fx_holidays'):
@@ -156,7 +156,7 @@ class CurrencySchemaTests(unittest.TestCase):
                 "SELECT 1 FROM sqlite_master WHERE name IN ('fx_holidays','fx_holiday_batches')").fetchone())
         ledger = Ledger(self.path)
         try:
-            self.assertEqual(ledger.db.execute('PRAGMA user_version').fetchone()[0], 15)
+            self.assertEqual(ledger.db.execute('PRAGMA user_version').fetchone()[0], 16)
             self.assertEqual([tuple(r) for r in ledger.db.execute('SELECT * FROM fx_rate_observations')], rates)
             with ledger.db:
                 ledger.db.execute('''INSERT INTO fx_holiday_batches(id,provider,retrieved_at,content_sha256)

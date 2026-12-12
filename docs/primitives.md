@@ -16,7 +16,7 @@ The building blocks of the app. Before adding or changing code, find the primiti
 - **Merchant evaluation**: `money/merchant_review.py`, `money/merchant_eval_prep.py`, `money/retrieval_eval.py`. Sample-only labelling and metrics, isolated from the ledger. adrs: [0006]
 - **Transfers**: `money/transfers.py`. Possible-transfer intent and exact owned-account pairing. adrs: [0004]
 - **PayPal interpretation**: `money/paypal.py`, `money/paypal_native.py`, `money/paypal_native_review.py`, `money/paypal_reprocessing.py`, `money/paypal_reconciliation.py`. Versioned reading of PayPal exports and reconciliation with bank charges. adrs: [0004, 0005, 0010]
-- **Currency evidence and matching**: `money/currency_storage.py`, `money/native_imports.py`, `money/conversion_rules.py`, `money/currency_candidates.py`, `money/currency_matching.py`. Native amounts kept apart from CAD, expected-charge matching. adrs: [0004, 0010]
+- **Currency evidence and matching**: `money/currency_storage.py`, `money/foreign_rows.py`, `money/native_imports.py`, `money/conversion_rules.py`, `money/currency_candidates.py`, `money/currency_matching.py`. Native amounts kept apart from CAD, rows of foreign-currency accounts as converted transactions, expected-charge matching. adrs: [0004, 0010]
 - **Exchange rates**: `money/exchange_rates.py`. Bulk public series, local lookup. adrs: [0001, 0009]
 - **Reporting**: `money/reporting.py`. Snapshot-bound signed contributions behind Overview and drill-down. adrs: [0002, 0004]
 - **Planning and recurring**: `money/planning.py`, `money/recurring.py`. Budget targets, group plans, offsets and confirmed obligations. adrs: [0004, 0010]

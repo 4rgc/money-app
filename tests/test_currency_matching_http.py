@@ -143,7 +143,7 @@ class CurrencyMatchingHTTPTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/api/paypal/currency-match/operations?operation_id=x')[0], 400)
         self.assertEqual(self.request('POST', '/api/paypal/currency-match', payload)[0], 200)
 
-    def test_native_charge_original_row_is_readable_without_a_transaction_record(self):
+    def test_native_charge_original_row_is_readable_from_its_converted_transaction(self):
         self.stop()
         ledger = Ledger(self.path)
         ledger.automatic_currency_matching = False
@@ -156,7 +156,7 @@ class CurrencyMatchingHTTPTests(unittest.TestCase):
         self.start()
         items = self.request('GET', f'/api/paypal/currency-candidates?group_id={self.group}&event_key={self.event}')[1]['items']
         native = next(item['charge'] for item in items if item['charge']['currency'] == 'USD')
-        self.assertIsNone(native['transaction_id'])
+        self.assertIsNotNone(native['transaction_id'])
         before = self.rows()
         status, source = self.request('GET', f"/api/imports/source?import_id={native['import_id']}&source_row={native['source_row']}")
         self.assertEqual((status, source['account'], source['values']), (200, 'HTTP Fictional USD card', ['2017-01-04', 'Fictional USD cafe', '-11.00']))

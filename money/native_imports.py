@@ -7,7 +7,7 @@ import time
 from collections import Counter
 from datetime import datetime, timezone
 
-from money import accounts
+from money import accounts, foreign_rows
 from money.paypal import _CURRENCIES, _money
 from money.paypal_reprocessing import _BASELINE_TABLES
 from money.planning import Conflict, Planning, canonical, integer, read_snapshot
@@ -123,14 +123,15 @@ def commit_native(ledger, token, preview, selected):
             (preview['digest'], preview['account'], preview['source'],
              json.dumps(preview['mapping']), destination['id'])).lastrowid
         ledger.db.execute('INSERT INTO import_coverage VALUES(?,?)', (batch, json.dumps(dict(omitted))))
-        for index in selected:
-            row = preview['rows'][index]
+        rows = [preview['rows'][index] for index in selected]
+        for row in rows:
             ledger.db.execute('''INSERT INTO currency_sources
                 (account_id,import_id,source_row,currency,precision,amount_minor,source_date,
                  source_time,source_timezone,timestamp_utc) VALUES(?,?,?,?,?,?,?,?,?,?)''',
                 (destination['id'], batch, row['source_row'], row['currency'], row['precision'],
                  row['amount_minor'], row['date'], row['source_time'],
                  row['source_timezone'], row['timestamp_utc']))
+        foreign_rows.attach(ledger, batch, destination, rows, preview['mapping'])
         ledger._match_currency_automatically()
     del ledger.previews[token]
     return {'imported': len(selected)}

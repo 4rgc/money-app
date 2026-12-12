@@ -42,6 +42,9 @@ class Ledger:
             self.db.close()
             raise
         self._restore_import_coverage()
+        from money import foreign_rows
+        foreign_rows.backfill(self)
+        foreign_rows.revalue(self)
 
     def _restore_import_coverage(self):
         legacy_imports = self.db.execute('''

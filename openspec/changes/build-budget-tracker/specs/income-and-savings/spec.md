@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Link PayPal purchases to their bank charges when unambiguous
-A statement row whose description or details mention PayPal SHALL be a candidate PayPal purchase outgoing bank charge; amount alone SHALL NOT qualify. The unique exact opposite of a purchase's incoming bank funds, within 7 days and nearest on both sides, SHALL link automatically once the purchase stops waiting, unless the owner protected or typed it by hand. A tie, or such a candidate, SHALL ask "Which charge paid for X?" listing the row. Undo is as the inbox specifies.
+A statement row whose description or details mention PayPal SHALL be a candidate PayPal purchase outgoing bank charge; amount alone SHALL NOT qualify. The unique exact opposite of a purchase's incoming bank funds, within 7 days and nearest on both sides, SHALL link automatically once the purchase stops waiting. A tie, or a candidate the owner protected or typed by hand, SHALL instead ask "Which charge paid for X?" listing the row. Undo is as the inbox specifies.
 
 #### Scenario: Existing merchant rule left the bank entry as an expense
 - **WHEN** a PayPal purchase outgoing bank charge categorized by an earlier rule has one exact opposite counterpart within 7 days and its purchase is no longer waiting

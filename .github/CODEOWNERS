@@ -7,6 +7,8 @@
 /.githooks/          @4rgc
 /.claude/            @4rgc
 /.agents/            @4rgc
+/.codex/             @4rgc
+/.opencode/          @4rgc
 /scripts/            @4rgc
 /AGENTS.md           @4rgc
 /CLAUDE.md           @4rgc
@@ -19,6 +21,7 @@
 /package-lock.json   @4rgc
 /frontend/package.json       @4rgc
 /frontend/package-lock.json  @4rgc
+/frontend/dev-proxy.ts       @4rgc
 .gitignore           @4rgc
 .gitattributes       @4rgc
 vite.config.*        @4rgc

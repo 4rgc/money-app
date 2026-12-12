@@ -43,5 +43,5 @@ Why these gates exist: [ADR 0015](../adr/0015-agent-merge-gates.md).
 - In agent PRs, new network, request, subprocess or dynamic-code use, a non-loopback or protocol-relative URL, or a bind to all interfaces fails the check (ADR 0001), and the owner reviews it. This is a tripwire, not a proof: deliberate obfuscation can get past a regex, which is what the security agent looks for.
 - Once a review agent has asked for changes on an agent PR, it can't merge without the owner. Retrying until a reviewer gives in is easier than fooling it once.
 
-Merging also needs two approvals, from identities other than whoever pushed last: in practice the review agent and the security agent. The security agent withholds approval from any change to a security assumption, so those reach the owner too.
+Merging also needs the `approvals` check from the Agent review workflow: the review agent and the security agent must both approve the PR's current head commit, so a later push needs fresh approvals. Both are separate from the implement agent app that pushes. GitHub doesn't count App reviews toward branch protection's required approvals, so main requires this check instead. The security agent withholds approval from any change to a security assumption, so those reach the owner too.
 

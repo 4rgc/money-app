@@ -8,7 +8,7 @@ Date: 2026-12-07
 Agents may merge low- and medium-risk PRs. Medium means a two-way door that can't corrupt stored data; anything that writes stored data is high risk and the owner merges it. An agent merge needs all of:
 
 - The `gates` check from `.github/workflows/pr-gates.yml`: at most 400 changed lines (lockfiles excluded); agent PRs don't touch owner-only paths (`.github/`, hooks, agent instructions, `scripts/`, dependency files, `.gitignore`, configs that run code), add network, subprocess or dynamic-code use, or come back after a review agent requested changes. The network check is a regex tripwire; deliberate obfuscation is the security agent's job.
-- Two approvals, in practice from the review agent and the security agent, each a separate GitHub App. Stale approvals are dismissed, and the last push must be approved by someone other than whoever pushed it.
+- Two approvals, from the review agent and the security agent, each a separate GitHub App. GitHub doesn't count App reviews toward branch protection's required approvals, so the `approvals` job in `.github/workflows/agent-review.yml` enforces this instead: both must approve the current head commit, so a later push needs fresh approvals, and neither is the implement agent app that pushes. Main requires that check with zero required approvals (amended 2026-12-12).
 - `test` passing. Required checks accept results only from GitHub Actions.
 
 Gate and review workflows run on `pull_request_target`, so they always come from `main` and a PR can't change them. They never check out or run the PR's code: they read it as git refs. An Actions event policy allows `pull_request_target` for these workflow files only. Agents push with an app token that has no Workflows permission.

@@ -374,6 +374,29 @@ export function parseAccountClosures(value: unknown): AccountClosure[] {
     return { account_id: positiveId(item.account_id), account: text(item.account), closed_on, revision: positiveId(item.revision) }
   })
 }
+export type TimelineSpan = { from: string; to: string }
+export type AccountTimeline = {
+  account_id: number; account: string; closed_on: string | null
+  ranges: (TimelineSpan & { import_id: number; inferred: boolean })[]; holes: TimelineSpan[]
+}
+const span = (raw: unknown): TimelineSpan => {
+  const item = object(raw)
+  const value = { from: text(item.from), to: text(item.to) }
+  if (!validCoveredRange(value)) throw new ContractError()
+  return value
+}
+export function parseCoverageTimeline(value: unknown): AccountTimeline[] {
+  return array(value, (raw) => {
+    const item = object(raw)
+    const closed_on = item.closed_on === null ? null : text(item.closed_on)
+    if (closed_on !== null && !validDay(closed_on)) throw new ContractError()
+    return {
+      account_id: positiveId(item.account_id), account: text(item.account), closed_on,
+      ranges: array(item.ranges, (r) => ({ ...span(r), import_id: integer(object(r).import_id), inferred: bool(object(r).inferred) })),
+      holes: array(item.holes, span),
+    }
+  })
+}
 export function parseCoverageWrite(value: unknown) {
   return { revision: positiveId(object(value).revision) }
 }

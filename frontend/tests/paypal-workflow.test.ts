@@ -59,6 +59,7 @@ function fixture() {
       return { status: "ok" as const, value: [] }
     },
     importRanges: async () => ({ status: "ok" as const, value: [] }),
+    coverageTimeline: async () => ({ status: "ok" as const, value: [] }),
     accountClosures: async () => ({ status: "ok" as const, value: [] }),
     editImportRange: async () => ({ status: "ok" as const, value: null }),
     closeAccount: async () => ({ status: "ok" as const, value: null }),

@@ -2,9 +2,9 @@ import { createApiClient } from "../../lib/api/client.ts"
 import { initialSetup, paypalImportDigest, readImportFile, verifyLedger, type FrozenOperation, type ImportAdapter, type Mapping, type Preview, type Setup } from "./model.ts"
 import type { ApiResult } from "../../lib/api/transport.ts"
 import type { Account } from "../../lib/api/accounts.ts"
-import type { AccountClosure, CoveredRange, ImportRange, Transaction } from "../../lib/api/ledger.ts"
+import type { AccountClosure, AccountTimeline, CoveredRange, ImportRange, Transaction } from "../../lib/api/ledger.ts"
 
-type Client = Pick<ReturnType<typeof createApiClient>, "previewImport" | "commitImport" | "transactions" | "accounts" | "createAccount" | "accountCreation" | "importStatus" | "importRanges" | "accountClosures" | "editImportRange" | "closeAccount">
+type Client = Pick<ReturnType<typeof createApiClient>, "previewImport" | "commitImport" | "transactions" | "accounts" | "createAccount" | "accountCreation" | "importStatus" | "importRanges" | "coverageTimeline" | "accountClosures" | "editImportRange" | "closeAccount">
 type Creation = { name: string; account_type: "regular" | "paypal"; operation_id: string; choice: number; phase: "pending" | "uncertain" | "checking" | "absent" }
 export type ImportsState = {
   setup: Setup; step: number; preview: Preview | null; selected: number[]
@@ -15,7 +15,7 @@ export type ImportsState = {
   creation: Creation | null; existingAccount: Account | null
   coversEdit: (CoveredRange & { token: string }) | null
   ranges: ImportRange[]; rangesState: "idle" | "loading" | "ready" | "error"
-  closures: AccountClosure[]; coverageNotice: string; coverageBusy: boolean
+  timeline: AccountTimeline[]; closures: AccountClosure[]; coverageNotice: string; coverageBusy: boolean
 }
 
 export class ImportsSessionStore {
@@ -24,7 +24,7 @@ export class ImportsSessionStore {
     busy: null, error: "", notice: "", operation: null,
     accounts: [], accountList: "idle", accountError: "", accountNotice: "",
     newAccount: false, accountName: "", creation: null, existingAccount: null,
-    coversEdit: null, ranges: [], rangesState: "idle", closures: [], coverageNotice: "", coverageBusy: false,
+    coversEdit: null, ranges: [], rangesState: "idle", timeline: [], closures: [], coverageNotice: "", coverageBusy: false,
   }
   private generation = 0
   private fileGeneration = 0
@@ -250,9 +250,9 @@ export class ImportsSessionStore {
   }
   async loadRanges() {
     this.update({ rangesState: "loading" })
-    const [result, closures] = await Promise.all([this.api.importRanges(), this.api.accountClosures()])
-    this.update(result.status === "ok" && closures.status === "ok"
-      ? { ranges: result.value, closures: closures.value, rangesState: "ready" } : { rangesState: "error" })
+    const [result, closures, timeline] = await Promise.all([this.api.importRanges(), this.api.accountClosures(), this.api.coverageTimeline()])
+    this.update(result.status === "ok" && closures.status === "ok" && timeline.status === "ok"
+      ? { ranges: result.value, closures: closures.value, timeline: timeline.value, rangesState: "ready" } : { rangesState: "error" })
   }
   // One write at a time; an unknown outcome is never replayed, the reload shows what is stored.
   private async coverageWrite(write: (operationId: string) => Promise<ApiResult<unknown>>, done: string) {

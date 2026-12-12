@@ -19,10 +19,25 @@ test("only questions absent from an earlier visit are New", () => {
   assert.deepEqual([...newIds(list, new Set(["a", "c"]))], ["b"])
 })
 test("impact text states count and total", () => {
-  assert.equal(impactText(12, 34000, cents => `$${cents / 100}`), "Settles 12 transactions, $340")
-  assert.equal(impactText(1, 500, cents => `$${cents / 100}`), "Settles 1 transaction, $5")
+  assert.equal(impactText({ ...list[0], settles_count: 12, settles_cents: 34000 }, cents => `$${cents / 100}`), "Settles 12 transactions, $340")
+  assert.equal(impactText({ ...list[0], settles_count: 1, settles_cents: 500 }, cents => `$${cents / 100}`), "Settles 1 transaction, $5")
 })
 test("a count that disagrees with the questions is a contract error", () => {
   assert.throws(() => parseInbox({ questions: [question("a")], count: 2 }))
   assert.throws(() => parseInbox({ questions: [{ ...question("a"), kind: "other" }], count: 1 }))
+})
+
+const unreadable = {
+  id: "unreadable:g1", kind: "unreadable", title: "We couldn't read this PayPal activity", account: "Fictional PayPal",
+  date: "2026-11-20", reason: "Unsupported legacy authorization combination.", settles_count: 2, settles_cents: 0,
+  rows: [{ date: "11/20/2026", type: "General Authorization", name: "Fictional Hazel", amount: "-13.17", currency: "CAD", status: "Completed" }],
+}
+test("an unreadable group carries raw rows and the parser reason", () => {
+  const [found] = parseInbox({ questions: [unreadable], count: 1 }).questions
+  assert.equal(found.kind === "unreadable" && found.rows[0].currency, "CAD")
+  assert.throws(() => parseInbox({ questions: [{ ...unreadable, rows: [{ date: "x" }] }], count: 1 }))
+})
+test("unreadable impact counts the PayPal rows held out of totals", () => {
+  const [found] = parseInbox({ questions: [unreadable], count: 1 }).questions
+  assert.equal(impactText(found, cents => `$${cents / 100}`), "Keeps 2 PayPal rows out of your totals")
 })

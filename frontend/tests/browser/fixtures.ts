@@ -21,6 +21,7 @@ export type Shell = {
   setModelOffline(offline: boolean): void
   seedLegacyPayPal(missingCAD?: boolean): Promise<string>
   seedExchangeRates(gap?: boolean): Promise<void>
+  seedInbox(): Promise<void>
 }
 
 async function waitFor(pattern: RegExp, output: () => string): Promise<string> {
@@ -155,6 +156,11 @@ export const test = base.extend<{ shell: Shell; sampleDescriptions: string[] | n
           const identifier = result.stdout.trim()
           if (!/^[a-f0-9]{64}$/.test(identifier)) throw new Error("Fictional legacy PayPal seed did not return a group ID.")
           return identifier
+        },
+        async seedInbox() {
+          await promisify(execFile)("python3", [
+            resolve(root, "frontend/tests/support/seed_inbox.py"), resolve(directory, "fictional.sqlite"),
+          ], { cwd: root, env: { ...process.env, PYTHONPATH: [root, resolve(root, "tests")].join(delimiter) } })
         },
         async seedExchangeRates(gap = false) {
           await promisify(execFile)("python3", [

@@ -5,7 +5,7 @@ from test_paypal_workflow import paypal_csv, pp_row
 
 ledger = Ledger(sys.argv[1])
 try:
-    account = ledger.create_account('Fictional PayPal', 'a' * 32, 'paypal')['account']
+    account = ledger.create_account('Fictional PayPal', 'b' * 32, 'paypal')['account']
     purchases = [('Fictional Pottery', '-18.40', '11/20/2026'), ('Fictional Pottery', '-26.15', '11/22/2026'),
                  ('Fictional Pottery', '-9.00', '11/24/2026'), ('Fictional Bookshop', '-61.20', '11/09/2026'),
                  ('Fictional Kiosk', '-4.75', '11/03/2026')]

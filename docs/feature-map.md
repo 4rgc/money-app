@@ -28,7 +28,7 @@ PayPal groups, problems and reconciliation previews. Seed: run `control execute 
 
 ### #inbox
 
-Read-only questions derived from the ledger, sorted by impact, with the open count on the Inbox link. Only PayPal purchase category questions exist so far. Seed: run `control execute --code-file frontend/tests/support/seed_inbox.py`. Reach: `control browse --path '#inbox'`. Check: `control request GET /api/inbox --contains questions`.
+Read-only questions derived from the ledger, sorted by impact, with the open count on the Inbox link. Two kinds exist so far: category questions for PayPal purchases and "We couldn't read this PayPal activity" for unreadable PayPal groups (read-only; the answers come later). Seed: run `control execute --code-file frontend/tests/support/seed_inbox.py`. Reach: `control browse --path '#inbox'`. Check: `control request GET /api/inbox --contains questions`.
 
 ### #review
 

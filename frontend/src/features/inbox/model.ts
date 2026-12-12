@@ -10,6 +10,7 @@ export function newIds(questions: readonly InboxQuestion[], known: ReadonlySet<s
   return new Set(known === null ? [] : questions.map(q => q.id).filter(id => !known.has(id)))
 }
 
-export function impactText(count: number, cents: number, format: (cents: number) => string) {
-  return `Settles ${count} transaction${count === 1 ? "" : "s"}, ${format(cents)}`
+export function impactText(q: InboxQuestion, format: (cents: number) => string) {
+  if (q.kind === "unreadable") return `Keeps ${q.settles_count} PayPal row${q.settles_count === 1 ? "" : "s"} out of your totals`
+  return `Settles ${q.settles_count} transaction${q.settles_count === 1 ? "" : "s"}, ${format(q.settles_cents)}`
 }

@@ -18,11 +18,14 @@ const listeners = new Set<() => void>()
 const set = (next: Partial<State>) => { state = { ...state, ...next }; listeners.forEach(l => l()) }
 
 /** Reads the open questions. A visit re-sorts and marks New; a plain refresh only updates the count. */
+let latest = 0
 export async function refreshInbox(visit = false) {
-  set({ loading: true, error: "" })
+  const mine = ++latest
+  if (visit) set({ loading: true, error: "" })
   const result = await client.inbox()
+  if (mine !== latest) return
   if (result.status !== "ok") {
-    set({ loading: false, error: "The inbox could not be read. Retry to check current questions." })
+    set({ loading: false, ...(visit ? { error: "The inbox could not be read. Retry to check current questions." } : {}) })
     return
   }
   const { questions, count } = result.value

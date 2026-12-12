@@ -1,6 +1,6 @@
 # Decision to requirement trace
 
-Source: `docs/poc-one-inbox/decisions.md`. Each ID appears once (S8-S18 were added in a later round). "Primary" is where the behavior is required; "also" lists further requirements that carry part of it. Status: new, rewritten (an existing requirement changed in place), or note (nothing in a spec changed, with where it landed). Requirement titles are the final titles in this draft.
+Source: `docs/poc-one-inbox/decisions.md`. Each ID appears once (S8-S18 were added in a later round, S23-S26 by ADR 0020, S27-S29 on 2026-12-12). "Primary" is where the behavior is required; "also" lists further requirements that carry part of it. Status: new, rewritten (an existing requirement changed in place), or note (nothing in a spec changed, with where it landed). Requirement titles are the final titles in the spec PRs #43-#46, which bring them to main.
 
 | ID | Capability | Requirement title | Status |
 | --- | --- | --- | --- |
@@ -77,5 +77,12 @@ Source: `docs/poc-one-inbox/decisions.md`. Each ID appears once (S8-S18 were add
 | S20 | inbox | Ask what a foreign purchase cost in CAD; Ask about PayPal charges that match nothing (scenarios on answers) | new |
 | S21 | inbox | Show what the app handled and let the owner undo it, the "undo any answer" sentence; design.md names #38 for the mapping | rewritten |
 | S22 | inbox | Show what the app handled and let the owner undo it (undone transfer pair becomes ordinary rows; also income-and-savings: Settle typed transfers by their type) | rewritten |
+| S23 | design.md | "One inbox" section, ADR 0020 pointer; tasks 9.25-9.27 | note |
+| S24 | design.md | "One inbox" section; task 9.28 | note |
+| S25 | design.md | "One inbox" section; task 9.29 | note |
+| S26 | design.md | "One inbox" section; task 9.30 | note |
+| S27 | income-and-savings | Compare percentage limits on integer cents (also tasks 9.10, 9.17) | new |
+| S28 | income-and-savings | Preserve timestamp precision in the three-day policy (also task 9.10) | rewritten (replaces the one-day policy) |
+| S29 | bank-imports | Keep foreign-currency account rows as transactions, "Missing daily rate" scenario (also Calculate account-specific expected charges, "Rate is unavailable" scenario; Establish CAD cost from explicit linked evidence; spending-and-proration: Count foreign-currency account rows at the daily rate) | new |
 
 Requirements added by the owner's later answers, not tied to one decision ID: local-operation "Show the inbox question count on its navigation link" (replaces the Notifications requirements), "Run samples as a separate instance" (replaces the prepared-sample requirements).

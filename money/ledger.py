@@ -255,9 +255,28 @@ class Ledger:
             raise ValueError('Map date, description and amount to different columns.')
         fields, records = read_statement(source_text, required)
         revision = self.account_revision(account)
-        existing = {tuple(r) for r in self.db.execute(
-            'SELECT date, description, amount_cents FROM transactions WHERE account_id=?',
-            (destination['id'],))}
+        rows = self._parse_statement_rows(fields, records, m, account)
+        if not rows:
+            raise ValueError('No transaction rows found.')
+        self._flag_overlap(rows, destination['id'])
+        self._attach_place_proofs(rows, m)
+        # Exact file replay is blocked irrespective of mapping changes.
+        digest = hashlib.sha256((account + '\0' + source_text).encode()).hexdigest()
+        replay = bool(self.db.execute('SELECT 1 FROM imports WHERE digest=?', (digest,)).fetchone())
+        self.previews = {k: v for k, v in self.previews.items() if time.monotonic() - v['created'] < 900}
+        if len(self.previews) >= 10:
+            self.previews.pop(next(iter(self.previews)))
+        token = secrets.token_urlsafe(24)
+        self.previews[token] = dict(rows=rows, source=source, account=account, mapping=m,
+                                    account_id=destination['id'], digest=digest,
+                                    revision=revision, created=time.monotonic())
+        visible_keys=('source_row','account','date','description','amount_cents','possible_duplicate')
+        return dict(token=token, rows=[{k:row[k] for k in visible_keys} for row in rows],
+                    already_imported=replay)
+
+    @staticmethod
+    def _parse_statement_rows(fields, records, m, account):
+        """Turn raw statement records into preview rows. Pure: no database access."""
         rows = []
         for source_row, values in records:
             raw = dict(zip(fields, values))
@@ -282,13 +301,22 @@ class Ledger:
             if not desc or len(desc) > 2000:
                 raise ValueError(f'Row {source_row}: description is empty or too long.')
             merchant_context = merchant_matching.ledger_context(raw)
-            country = merchant_context['country']
             rows.append({'source_row': source_row, 'account': account, 'date': date,
                           'description': desc, 'amount_cents': cents,
-                          'possible_duplicate': (date, desc, cents) in existing,
+                          'possible_duplicate': False,
                            '_merchant_context': merchant_context})
-        if not rows:
-            raise ValueError('No transaction rows found.')
+        return rows
+
+    def _flag_overlap(self, rows, account_id):
+        """Mark rows that already exist on the account (date, description, amount)."""
+        existing = {tuple(r) for r in self.db.execute(
+            'SELECT date, description, amount_cents FROM transactions WHERE account_id=?',
+            (account_id,))}
+        for row in rows:
+            row['possible_duplicate'] = (row['date'], row['description'],
+                                         row['amount_cents']) in existing
+
+    def _attach_place_proofs(self, rows, m):
         if self.merchant_index_path:
             from money.merchant_index import branch_proof_is_current
             place_cache={}
@@ -306,19 +334,6 @@ class Ledger:
                         country=context['country'],direction=direction,
                         source_type=context['source_type'],index_path=self.merchant_index_path)
                 row['_places_proofs']=place_cache[proof_key]
-        # Exact file replay is blocked irrespective of mapping changes.
-        digest = hashlib.sha256((account + '\0' + source_text).encode()).hexdigest()
-        replay = bool(self.db.execute('SELECT 1 FROM imports WHERE digest=?', (digest,)).fetchone())
-        self.previews = {k: v for k, v in self.previews.items() if time.monotonic() - v['created'] < 900}
-        if len(self.previews) >= 10:
-            self.previews.pop(next(iter(self.previews)))
-        token = secrets.token_urlsafe(24)
-        self.previews[token] = dict(rows=rows, source=source, account=account, mapping=m,
-                                    account_id=destination['id'], digest=digest,
-                                    revision=revision, created=time.monotonic())
-        visible_keys=('source_row','account','date','description','amount_cents','possible_duplicate')
-        return dict(token=token, rows=[{k:row[k] for k in visible_keys} for row in rows],
-                    already_imported=replay)
 
     def _preview_paypal(self, source, destination, mapping):
         """Preview whole PayPal timestamp groups; never apply generic sign mapping."""
@@ -408,104 +423,8 @@ class Ledger:
                 (p['digest'], p['account'], p['source'], json.dumps(p['mapping']),
                  destination['id'])).lastrowid
             self.db.execute('INSERT INTO import_coverage VALUES(?,?)', (batch, json.dumps(dict(omitted))))
-            batch_transfer_ids = []
-            batch_paypal_transfer_ids = []
-            for i in selected:
-                row = p['rows'][i]
-                amount = row['amount_cents']
-                kind = 'expense' if amount < 0 else 'income' if amount > 0 else 'unreviewed'
-                context = row.get('_merchant_context', {})
-                saved_type_rule = transfers.confirmed_type(
-                    self.db, row['description'], row['account'],
-                    p['mapping'].get('institution', ''), context.get('source_type', ''),
-                    amount_cents=amount, country=context.get('country', ''),
-                    account_type=destination['account_type'])
-                if saved_type_rule and amount != 0:
-                    kind = saved_type_rule['kind']
-                category = 'Other' if kind in ('transfer', 'paypal_transfer') else 'Uncategorized'
-                stored_kind = 'expense' if kind in ('transfer', 'paypal_transfer') else kind
-                self.db.execute('INSERT INTO transactions(import_id,source_row,account,date,description,amount_cents,kind,account_id) VALUES(?,?,?,?,?,?,?,?)',
-                    (batch, row['source_row'], row['account'], row['date'], row['description'], amount,
-                     stored_kind, destination['id']))
-                transaction_id = self.db.execute('SELECT max(id) FROM transactions').fetchone()[0]
-                if kind == 'transfer':
-                    transfers.classify(self.db, transaction_id, transfer=True,
-                                       category=category, defer_pairing=True)
-                    batch_transfer_ids.append(transaction_id)
-                elif kind == 'paypal_transfer':
-                    self.db.execute('''UPDATE transactions SET paypal_transfer_intent=1,
-                        category=? WHERE id=?''', (category, transaction_id))
-                    batch_paypal_transfer_ids.append(transaction_id)
-                if saved_type_rule and amount != 0:
-                    self.db.execute('''UPDATE transactions SET type_rule_id=?,
-                        type_rule_revision=?,type_rule_baseline_kind=? WHERE id=?''',
-                        (saved_type_rule['id'], saved_type_rule['revision'],
-                         'expense' if amount < 0 else 'income', transaction_id))
-                outcome = merchant_rules.resolve(self.db, row['description'], account=row['account'],
-                                                 institution=p['mapping'].get('institution', ''))
-                context=row.get('_merchant_context',{})
-                category_rule=None
-                if not (outcome and outcome.get('status')=='review') and kind in ('expense','transfer'):
-                    direction='outflow' if amount<0 else 'inflow' if amount>0 else 'zero'
-                    places_proofs=dict(row.get('_places_proofs',{}))
-                    if self.merchant_index_path:
-                        from money.merchant_index import branch_proof_is_current
-                        places_proofs={key:proof for key,proof in places_proofs.items()
-                                       if branch_proof_is_current(self.merchant_index_path,proof)}
-                    candidate=merchant_matching.confirmed_category_for(
-                        self.db,description=row['description'],location=context.get('location',''),
-                        account=row['account'],institution=p['mapping'].get('institution',''),
-                        country=context.get('country',''),direction=direction,
-                        source_type=context.get('source_type',''),
-                        places_proofs=places_proofs,
-                        places_required=bool(self.merchant_index_path))
-                    if candidate and not (outcome and outcome.get('category')
-                                         and outcome['category']!=candidate['category']):
-                        category_rule=candidate
-                        self.db.execute('UPDATE transactions SET category=? WHERE id=(SELECT max(id) FROM transactions)',
-                                        (candidate['category'],))
-                if outcome:
-                    identity = outcome.get('merchant') or {}
-                    status = 'accepted' if outcome['status'] == 'confirmed' else 'review'
-                    self.db.execute('''INSERT INTO classification_decisions
-                      (transaction_id,status,merchant_source,merchant_id,merchant_name,category,
-                       normalization_version,rules_version,category_set_version,category_provenance,
-                       merchant_provenance)
-                      VALUES((SELECT max(id) FROM transactions),?,?,?,?,?,?,?,?,?,?)''',
-                      (status, identity.get('source', ''), identity.get('id', ''),
-                       self._merchant_name(identity), outcome.get('category') or 'Uncategorized',
-                       merchant_rules.NORMALIZATION_VERSION, 'user-rules-v1', 'user-defined',
-                        json.dumps(outcome) if outcome.get('category') else '{}',
-                        json.dumps({'source': 'user_rule', 'outcome': outcome}
-                                   if outcome['status'] == 'review' else {'source': 'user_rule'})))
-                    # Preserve the signed/imported type; only confirmed expense category evidence applies.
-                    if outcome['status'] == 'confirmed' and outcome.get('category') and kind in ('expense', 'transfer'):
-                        self.db.execute('UPDATE transactions SET category=? WHERE id=(SELECT max(id) FROM transactions)',
-                                        (outcome['category'],))
-                if category_rule:
-                    from money.categorization import CATEGORY_SET_VERSION
-                    from money.normalization import NORMALIZATION_VERSION
-                    provenance=json.dumps({'source':'confirmed_category_rule','rule_id':category_rule['id'],
-                                            'revision':category_rule['revision'],
-                                            'matching_version':category_rule['matching_version'],
-                                            'match_scope':category_rule['match_scope'],
-                                            'match_method':category_rule.get('_match_method','exact_core'),
-                                            'places_evidence':category_rule.get('_places_evidence',
-                                                {'status':'not_consulted','method':'exact_core'})})
-                    existing_decision=self.db.execute(
-                        'SELECT 1 FROM classification_decisions WHERE transaction_id=(SELECT max(id) FROM transactions)'
-                    ).fetchone()
-                    if existing_decision:
-                        self.db.execute('''UPDATE classification_decisions SET status='accepted',category=?,
-                          category_provenance=?,manual_override=0,category_confidence=NULL,
-                          updated_at=CURRENT_TIMESTAMP WHERE transaction_id=(SELECT max(id) FROM transactions)''',
-                          (category_rule['category'],provenance))
-                    else:
-                        self.db.execute('''INSERT INTO classification_decisions
-                      (transaction_id,status,category,normalization_version,rules_version,
-                       category_set_version,category_provenance,manual_override)
-                      VALUES((SELECT max(id) FROM transactions),'accepted',?,?,'confirmed-category-v1',?,?,0)''',
-                          (category_rule['category'],NORMALIZATION_VERSION,CATEGORY_SET_VERSION,provenance))
+            batch_transfer_ids, batch_paypal_transfer_ids = self._store_statement_rows(
+                p, selected, batch, destination)
             if batch_transfer_ids:
                 transfers.reconcile(self.db, batch_transfer_ids)
             if batch_paypal_transfer_ids:
@@ -513,6 +432,110 @@ class Ledger:
             self._match_currency_automatically()
         del self.previews[token]
         return {'imported': len(selected)}
+
+    def _store_statement_rows(self, p, selected, batch, destination):
+        """Insert the selected preview rows and their classification evidence.
+
+        Runs inside the caller's transaction; returns the new transfer ids."""
+        batch_transfer_ids = []
+        batch_paypal_transfer_ids = []
+        for i in selected:
+            row = p['rows'][i]
+            amount = row['amount_cents']
+            kind = 'expense' if amount < 0 else 'income' if amount > 0 else 'unreviewed'
+            context = row.get('_merchant_context', {})
+            saved_type_rule = transfers.confirmed_type(
+                self.db, row['description'], row['account'],
+                p['mapping'].get('institution', ''), context.get('source_type', ''),
+                amount_cents=amount, country=context.get('country', ''),
+                account_type=destination['account_type'])
+            if saved_type_rule and amount != 0:
+                kind = saved_type_rule['kind']
+            category = 'Other' if kind in ('transfer', 'paypal_transfer') else 'Uncategorized'
+            stored_kind = 'expense' if kind in ('transfer', 'paypal_transfer') else kind
+            self.db.execute('INSERT INTO transactions(import_id,source_row,account,date,description,amount_cents,kind,account_id) VALUES(?,?,?,?,?,?,?,?)',
+                (batch, row['source_row'], row['account'], row['date'], row['description'], amount,
+                 stored_kind, destination['id']))
+            transaction_id = self.db.execute('SELECT max(id) FROM transactions').fetchone()[0]
+            if kind == 'transfer':
+                transfers.classify(self.db, transaction_id, transfer=True,
+                                   category=category, defer_pairing=True)
+                batch_transfer_ids.append(transaction_id)
+            elif kind == 'paypal_transfer':
+                self.db.execute('''UPDATE transactions SET paypal_transfer_intent=1,
+                    category=? WHERE id=?''', (category, transaction_id))
+                batch_paypal_transfer_ids.append(transaction_id)
+            if saved_type_rule and amount != 0:
+                self.db.execute('''UPDATE transactions SET type_rule_id=?,
+                    type_rule_revision=?,type_rule_baseline_kind=? WHERE id=?''',
+                    (saved_type_rule['id'], saved_type_rule['revision'],
+                     'expense' if amount < 0 else 'income', transaction_id))
+            outcome = merchant_rules.resolve(self.db, row['description'], account=row['account'],
+                                             institution=p['mapping'].get('institution', ''))
+            context=row.get('_merchant_context',{})
+            category_rule=None
+            if not (outcome and outcome.get('status')=='review') and kind in ('expense','transfer'):
+                direction='outflow' if amount<0 else 'inflow' if amount>0 else 'zero'
+                places_proofs=dict(row.get('_places_proofs',{}))
+                if self.merchant_index_path:
+                    from money.merchant_index import branch_proof_is_current
+                    places_proofs={key:proof for key,proof in places_proofs.items()
+                                   if branch_proof_is_current(self.merchant_index_path,proof)}
+                candidate=merchant_matching.confirmed_category_for(
+                    self.db,description=row['description'],location=context.get('location',''),
+                    account=row['account'],institution=p['mapping'].get('institution',''),
+                    country=context.get('country',''),direction=direction,
+                    source_type=context.get('source_type',''),
+                    places_proofs=places_proofs,
+                    places_required=bool(self.merchant_index_path))
+                if candidate and not (outcome and outcome.get('category')
+                                     and outcome['category']!=candidate['category']):
+                    category_rule=candidate
+                    self.db.execute('UPDATE transactions SET category=? WHERE id=(SELECT max(id) FROM transactions)',
+                                    (candidate['category'],))
+            if outcome:
+                identity = outcome.get('merchant') or {}
+                status = 'accepted' if outcome['status'] == 'confirmed' else 'review'
+                self.db.execute('''INSERT INTO classification_decisions
+                  (transaction_id,status,merchant_source,merchant_id,merchant_name,category,
+                   normalization_version,rules_version,category_set_version,category_provenance,
+                   merchant_provenance)
+                  VALUES((SELECT max(id) FROM transactions),?,?,?,?,?,?,?,?,?,?)''',
+                  (status, identity.get('source', ''), identity.get('id', ''),
+                   self._merchant_name(identity), outcome.get('category') or 'Uncategorized',
+                   merchant_rules.NORMALIZATION_VERSION, 'user-rules-v1', 'user-defined',
+                    json.dumps(outcome) if outcome.get('category') else '{}',
+                    json.dumps({'source': 'user_rule', 'outcome': outcome}
+                               if outcome['status'] == 'review' else {'source': 'user_rule'})))
+                # Preserve the signed/imported type; only confirmed expense category evidence applies.
+                if outcome['status'] == 'confirmed' and outcome.get('category') and kind in ('expense', 'transfer'):
+                    self.db.execute('UPDATE transactions SET category=? WHERE id=(SELECT max(id) FROM transactions)',
+                                    (outcome['category'],))
+            if category_rule:
+                from money.categorization import CATEGORY_SET_VERSION
+                from money.normalization import NORMALIZATION_VERSION
+                provenance=json.dumps({'source':'confirmed_category_rule','rule_id':category_rule['id'],
+                                        'revision':category_rule['revision'],
+                                        'matching_version':category_rule['matching_version'],
+                                        'match_scope':category_rule['match_scope'],
+                                        'match_method':category_rule.get('_match_method','exact_core'),
+                                        'places_evidence':category_rule.get('_places_evidence',
+                                            {'status':'not_consulted','method':'exact_core'})})
+                existing_decision=self.db.execute(
+                    'SELECT 1 FROM classification_decisions WHERE transaction_id=(SELECT max(id) FROM transactions)'
+                ).fetchone()
+                if existing_decision:
+                    self.db.execute('''UPDATE classification_decisions SET status='accepted',category=?,
+                      category_provenance=?,manual_override=0,category_confidence=NULL,
+                      updated_at=CURRENT_TIMESTAMP WHERE transaction_id=(SELECT max(id) FROM transactions)''',
+                      (category_rule['category'],provenance))
+                else:
+                    self.db.execute('''INSERT INTO classification_decisions
+                  (transaction_id,status,category,normalization_version,rules_version,
+                   category_set_version,category_provenance,manual_override)
+                  VALUES((SELECT max(id) FROM transactions),'accepted',?,?,'confirmed-category-v1',?,?,0)''',
+                      (category_rule['category'],NORMALIZATION_VERSION,CATEGORY_SET_VERSION,provenance))
+        return batch_transfer_ids, batch_paypal_transfer_ids
 
     def _commit_paypal(self, token, preview):
         from money import paypal

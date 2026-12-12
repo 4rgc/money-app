@@ -61,6 +61,28 @@ class ForeignRowTests(unittest.TestCase):
                          (-2720, 'expense', 'converted'))
         self.assertEqual(foreign_rows.revalue(self.ledger), 0)
 
+    def test_rules_apply_when_a_late_rate_fills_in_an_untouched_row(self):
+        self.ledger.save_merchant_rule(scope='exact_description', value='Fictional USD lunch',
+                                       category='Dining', account='Fictional USD account')
+        first = self.load()['Fictional USD lunch']
+        self.assertEqual((first['category'], first['cad_basis']), ('Uncategorized', 'unavailable'))
+        seed_rates(self.db, '1.36')
+        foreign_rows.revalue(self.ledger)
+        rows = {row['description']: row for row in self.ledger.transactions()}
+        lunch = rows['Fictional USD lunch']
+        self.assertEqual((lunch['amount_cents'], lunch['category'], lunch['cad_basis']),
+                         (-2720, 'Dining', 'converted'))
+        self.assertEqual(len(rows), 2)
+
+    def test_a_late_rate_keeps_the_choices_made_on_a_row(self):
+        row = self.load()['Fictional USD lunch']
+        self.ledger.update(row['id'], {'kind': 'expense', 'category': 'Groceries',
+                                       'irregular': False, 'group_name': ''})
+        seed_rates(self.db, '1.36')
+        foreign_rows.revalue(self.ledger)
+        kept = next(r for r in self.ledger.transactions() if r['id'] == row['id'])
+        self.assertEqual((kept['amount_cents'], kept['category']), (-2720, 'Groceries'))
+
     def test_rows_stored_before_the_migration_become_transactions_on_open(self):
         seed_rates(self.db, '1.36')
         self.load()

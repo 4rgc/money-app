@@ -48,9 +48,15 @@ def attach(ledger, import_id, destination, rows, mapping):
 
 
 def revalue(ledger):
-    """Fill in rows that were stored before their day's rate was published; returns how many."""
+    """Fill in rows that were stored before their day's rate was published; returns how many.
+
+    A row nobody has touched is stored again so merchant and type rules, and pairing, apply to its
+    value; a row the owner has reviewed keeps its choices and only gets its amount."""
     rates = ExchangeRates(ledger.db)
-    rows = ledger.db.execute('''SELECT t.id,t.kind,s.currency,s.precision,s.amount_minor,s.source_date
+    rows = ledger.db.execute('''SELECT t.id,t.kind,t.category,t.review_version,s.currency,s.precision,
+            s.amount_minor,s.source_date,
+            EXISTS(SELECT 1 FROM classification_decisions d
+                   WHERE d.transaction_id=t.id AND d.manual_override=1) manual
         FROM transactions t JOIN currency_sources s ON s.transaction_id=t.id
         WHERE t.cad_basis='unavailable' ''').fetchall()
     changed = 0
@@ -59,22 +65,26 @@ def revalue(ledger):
             value = cad_value(rates, row['currency'], row['precision'], row['amount_minor'], row['source_date'])
             if value is None:
                 continue
-            kind = ('expense' if value[0] < 0 else 'income' if value[0] > 0 else 'unreviewed'
-                    ) if row['kind'] == 'unreviewed' else row['kind']
+            changed += 1
+            if row['kind'] == 'unreviewed' and row['category'] == 'Uncategorized' \
+                    and row['review_version'] == 0 and not row['manual']:
+                ledger.db.execute('UPDATE currency_sources SET transaction_id=NULL WHERE transaction_id=?', (row['id'],))
+                ledger.db.execute('DELETE FROM transactions WHERE id=?', (row['id'],))
+                continue
+            kind = ('expense' if value[0] < 0 else 'income') if row['kind'] == 'unreviewed' else row['kind']
             ledger.db.execute('''UPDATE transactions SET amount_cents=?,kind=?,cad_basis='converted',
                 cad_rate_date=?,review_version=review_version+1 WHERE id=?''',
                 (value[0], kind, value[1], row['id']))
-            changed += 1
+    backfill(ledger)
     return changed
 
 
 def backfill(ledger):
-    """Give rows imported before foreign rows were transactions a transaction, without changing their source."""
+    """Give saved foreign-currency sources without a transaction one, without changing their source."""
     imports = ledger.db.execute('''SELECT DISTINCT i.id,i.source,i.mapping,i.account_id
         FROM imports i JOIN currency_sources s ON s.import_id=i.id
         JOIN accounts a ON a.id=s.account_id
-        WHERE s.transaction_id IS NULL AND s.currency!='CAD' AND a.account_type='regular'
-          AND s.import_id NOT IN (SELECT import_id FROM transactions)''').fetchall()
+        WHERE s.transaction_id IS NULL AND s.currency!='CAD' AND a.account_type='regular' ''').fetchall()
     for batch in imports:
         mapping = json.loads(batch['mapping'])
         try:

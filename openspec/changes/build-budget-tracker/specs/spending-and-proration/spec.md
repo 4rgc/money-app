@@ -1,14 +1,14 @@
 ## ADDED Requirements
 
 ### Requirement: Count each PayPal economic event once
-PayPal reporting SHALL distinguish merchant purchases and refunds from funding and lifecycle bookkeeping. Understood PayPal funding rows SHALL NOT independently create expense or income. An unmatched bank-side PayPal charge SHALL retain provisional expense treatment; reconciliation SHALL remove that provisional contribution atomically when the merchant event supplies spending.
+PayPal reporting SHALL distinguish merchant purchases and refunds from funding and lifecycle bookkeeping. Understood PayPal purchase incoming bank funds SHALL NOT independently create expense or income. An unmatched PayPal purchase outgoing bank charge SHALL retain provisional expense treatment, as the inbox specifies; reconciliation SHALL remove that provisional contribution atomically when the merchant event supplies spending.
 
 #### Scenario: Bank charge is imported before PayPal activity
-- **WHEN** a bank-side PayPal charge has no reconciled PayPal funding counterpart
+- **WHEN** a PayPal purchase outgoing bank charge has no reconciled PayPal purchase incoming bank funds counterpart
 - **THEN** it retains its editable provisional expense treatment until reconciliation, rather than disappearing from spending merely because PayPal was identified
 
 #### Scenario: Merchant event replaces provisional bank spending
-- **WHEN** a bank-side PayPal charge is reconciled with funding for a PayPal purchase already present or committed in the same operation
+- **WHEN** a PayPal purchase outgoing bank charge is reconciled with the incoming bank funds of a PayPal purchase already present or committed in the same operation
 - **THEN** only the merchant purchase contributes spending after reconciliation, with no duplicate charge or additional income from funding
 
 #### Scenario: Completed purchase coexists with authorization
@@ -30,30 +30,48 @@ PayPal merchant expenses SHALL use the PayPal purchase date for actual spending,
 - **WHEN** a PayPal refund is dated February for a January purchase without an explicit original-expense allocation
 - **THEN** the refund offsets February spending at its actual CAD value without restating January
 
-### Requirement: Disclose unresolved PayPal report coverage
-Reports SHALL mark affected scopes incomplete when PayPal processing cannot establish economic events or cannot rule out overlap with provisional bank spending. They SHALL distinguish unresolved interpretation from ordinary category review and understood funding awaiting a bank match, and SHALL NOT present potentially duplicated contributions as a reconciled total.
+### Requirement: Disclose month completeness
+A month SHALL be complete when every open account covers all of it, from that account's first covered date to its close date, PayPal included, and nothing in it waits for an answer that changes totals or for a file. A partly uncovered month SHALL be marked partial, naming the account and missing dates; the stretch after an account's last import up to today or its close date SHALL count as a hole. The status SHALL be one line per cause.
 
-#### Scenario: Missing interpretation affects a report
-- **WHEN** a retained PayPal group cannot be interpreted or its CAD value cannot be established
-- **THEN** the affected report identifies incomplete coverage and links to unresolved evidence without inventing an expense, refund or balancing transfer
+#### Scenario: Purchase waiting for a file
+- **WHEN** every account is covered for the month but one PayPal purchase in it is waiting for a file
+- **THEN** the month is partial and the status reads "Partial: 1 payment waiting for a file."
+
+#### Scenario: Months with holes
+- **WHEN** a card is missing Sep 1 to 14, chequing is missing Sep 26 to 30, 2 questions are open and 1 payment waits for a file
+- **THEN** the status reads "Partial: Birch card is missing Sep 1-14, chequing is missing Sep 26-30. 2 questions. 1 payment waiting for a file."
+
+### Requirement: Decide which questions keep a month incomplete
+Only questions that change totals SHALL keep a month from being complete: PayPal links, unreadable groups, "What was this money?" and "What did X cost in CAD?". Rows without a category SHALL count as Uncategorized. A group answered "Leave it for now" SHALL keep its money out of totals and its month incomplete.
+
+#### Scenario: Uncategorized rows do not block completeness
+- **WHEN** a month is fully covered, has no open total-changing question and 12 rows lack a category
+- **THEN** it reads "Complete, 12 uncategorized"
+
+#### Scenario: Unanswered PayPal item
+- **WHEN** an unreadable PayPal group is answered "Leave it for now"
+- **THEN** its money stays out of totals and the status reads "Partial: 1 unanswered PayPal item."
+
+### Requirement: Disclose unresolved PayPal report coverage
+Reports SHALL NOT present potentially duplicated PayPal contributions as a reconciled total, and SHALL distinguish unresolved interpretation from ordinary category review and from understood funding awaiting a file.
 
 #### Scenario: Unlinked merchant and bank evidence may overlap
-- **WHEN** PayPal merchant events and provisional bank-side charges may represent the same spending but a unique funding match cannot be established
-- **THEN** reports disclose unreconciled overlap and incomplete totals rather than asserting that both contributions are distinct confirmed spending
+- **WHEN** PayPal merchant events and provisional PayPal purchase outgoing bank charges may represent the same spending but a unique link cannot yet be established
+- **THEN** reports mark the month incomplete rather than asserting that both contributions are distinct confirmed spending
 
-#### Scenario: Foreign event has no established CAD cost
+#### Scenario: Foreign event has no actual CAD cost
 - **WHEN** retained purchase and funding evidence establishes only a foreign-currency amount
-- **THEN** the purchase and its matching state remain inspectable independently of CAD valuation, while CAD reports disclose the missing value and incomplete coverage rather than treating the event as verified zero or converting its native numeric amount into CAD spending
+- **THEN** the purchase counts at an estimate marked "about", CAD reports say so, and the native numeric amount is never treated as CAD spending
 
 ### Requirement: Keep independent dimensions
-The system SHALL retain category, regularity and group independently, default category analysis to regular-only, and allow all spending. Unpaired Transfers remain expenses or offsets until paired as Personal transfers. Exclude paired Personal transfers, trades and contributions from spending. Explicit refunds offset expenses in their posted month.
+The system SHALL retain category, regularity and group independently, default category analysis to regular-only, and allow all spending. Untyped rows count by sign until they pair. Exclude typed transfers, paired transfers, trades and contributions from spending. Explicit refunds offset expenses in their posted month.
 
 #### Scenario: Dining during travel
 - **WHEN** a Dining expense is tagged irregular and Japan trip
 - **THEN** it remains Dining but does not inflate regular Dining totals
 
 ### Requirement: Prorate irregular groups
-The system SHALL allocate a trip total equally across all twelve months of its starting calendar year. Actual mode SHALL use transaction dates. Planned and actual amounts SHALL never be added together.
+The system SHALL allocate a trip total equally across all twelve months of its starting calendar year. Actual mode SHALL use transaction dates. Planned and actual amounts SHALL NOT be added together.
 
 #### Scenario: Cross-year trip
 - **WHEN** a 3600 trip starts in December 2026 and ends January 2027
@@ -125,25 +143,44 @@ Successful PayPal reprocessing SHALL update economic contributions, funding excl
 
 #### Scenario: Reprocessing does not establish missing CAD value
 - **WHEN** a newer interpretation still has no authoritative CAD evidence for a retained foreign event
-- **THEN** the report keeps the missing-evidence warning and does not claim that running reprocessing alone established a complete CAD total
+- **THEN** the affected amount stays marked "about" and the report does not claim that running reprocessing alone established a complete CAD total
 
 ### Requirement: Separate native payment reconciliation from CAD valuation
-A supported foreign purchase SHALL be recognizable, categorizable and eligible for account reconciliation without actual CAD conversion. Native amounts and expectations SHALL NOT enter actual CAD totals. An actual matched CAD outgoing charge SHALL supply actual CAD cost; a native-currency match alone SHALL NOT. Missing CAD value SHALL remain actionable with scope-specific incomplete CAD coverage even when the payment relationship is understood.
+A supported foreign purchase SHALL be recognizable, categorizable and eligible for account reconciliation without actual CAD conversion. Native amounts and expectations SHALL NOT enter totals as actual CAD, but a card-converted purchase SHALL count at an estimate marked "about" until its charge links. A native-currency match alone SHALL NOT supply actual CAD cost, and an open "What did X cost in CAD?" question SHALL keep its month incomplete; keeping the estimate closes it.
 
 #### Scenario: USD account funds a USD purchase
-- **WHEN** a USD purchase is reconciled with its USD incoming bank funds and USD outgoing bank charge
-- **THEN** the relationship can be matched without claiming any CAD conversion, while the purchase still requires separate supported CAD valuation for CAD reporting
+- **WHEN** a USD purchase is reconciled with its USD incoming bank funds and USD outgoing bank charge in an account kept in USD
+- **THEN** the relationship matches without claiming any PayPal conversion, and the purchase counts once at that day's Bank of Canada rate, marked "converted", with no question
 
 #### Scenario: CAD account settles a foreign purchase
-- **WHEN** an actual CAD outgoing bank charge is matched under the supported automatic or explicit-review policy
-- **THEN** that posted CAD amount supplies the merchant purchase's actual CAD cost and the matched outgoing and incoming bank movements do not add separate spending or income
+- **WHEN** an actual CAD outgoing bank charge is matched under the automatic or answered policy
+- **THEN** that posted CAD amount replaces the estimate and the matched outgoing and incoming bank movements add no separate spending or income
 
 #### Scenario: Matching prediction is available but no actual charge is linked
 - **WHEN** account rules calculate an expected CAD charge without establishing actual CAD settlement
-- **THEN** the expectation is shown as matching evidence, not an actual CAD expense, a complete CAD total or a zero-cost event
+- **THEN** the expectation counts as an estimate marked "about", not as an actual CAD expense, a complete CAD total or a zero-cost event
+
+### Requirement: Count foreign-currency account rows at the daily rate
+Rows in an account kept in a foreign currency SHALL count at that day's Bank of Canada rate, shown as "converted", with no question. Each purchase SHALL contribute once whether its PayPal funding came from a foreign-currency account or PayPal converted it to CAD.
+
+#### Scenario: Converted row is labeled
+- **WHEN** a 20.00 USD row in a USD account counts at that day's rate
+- **THEN** its CAD amount is marked "converted" and no question is raised
+
+#### Scenario: PayPal purchase funded from the USD account
+- **WHEN** a USD PayPal purchase is funded from a USD account row
+- **THEN** the purchase counts once at the converted amount of the account row and the incoming bank funds add no second expense
+
+#### Scenario: PayPal converts the purchase to CAD
+- **WHEN** PayPal converts a USD purchase to CAD and the CAD charge hits a CAD account
+- **THEN** the purchase counts once at the actual CAD amount
 
 ### Requirement: Recompute currency corrections without double counting
-Currency corrections, account matches and supported valuation changes SHALL update reports, funding exclusions, notifications and snapshots coherently. Each purchase SHALL have at most one current reporting contribution; funding/conversion legs SHALL NOT add merchant expenses. Missing-value coverage SHALL count economic occurrences, not their matched funding legs. Existing history and protected decisions SHALL remain unchanged unless explicitly included in a valid correction.
+Currency corrections, account matches and supported valuation changes SHALL update reports, funding exclusions, inbox questions and snapshots coherently. Each purchase SHALL have at most one current reporting contribution; funding/conversion legs SHALL NOT add merchant expenses. Missing-value coverage SHALL count economic occurrences, not their matched funding legs. Existing history and protected decisions SHALL remain unchanged unless explicitly included in a valid correction.
+
+#### Scenario: Foreign purchase counts once from either funding path
+- **WHEN** one USD PayPal purchase is funded from a USD account and another is converted to CAD by PayPal
+- **THEN** each counts exactly once, the first at the converted amount of its account row and the second at its actual CAD amount, with no double counting
 
 #### Scenario: Retained foreign evidence becomes understood
 - **WHEN** versioned re-evaluation recognizes an existing native purchase and its current account match

@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: Show categories and trends
-The system SHALL show category and total spending, actual/prorated modes, regular-only/all filters, and drill-down to contributing records. Incomplete imports and unreviewed counts SHALL be visible. Expense totals SHALL include unpaired Transfers as expenses or positive expense offsets and exclude only paired Personal transfers, investment trades and contributions among those account movements.
+The system SHALL show category and total spending, actual/prorated modes, regular-only/all filters, and drill-down to contributing records. A month's completeness status SHALL be visible beside its total. Expense totals SHALL exclude rows typed as transfers, paired transfers, investment trades and contributions.
 
 #### Scenario: Incomplete month
-- **WHEN** a month has unreviewed transactions
-- **THEN** its total is identified as incomplete and links to review
+- **WHEN** a month has open questions that change totals or an account that does not cover it
+- **THEN** its total is identified as incomplete, names the cause and links to the inbox or the Imports timeline
 
 ### Requirement: Support optional targets
 The system SHALL support optional monthly category targets and over/under amounts without requiring every category to have a target. Regular targets SHALL compare regular spending on the chosen reporting basis.
@@ -46,6 +46,17 @@ Overview SHALL show selected-period net spending, monthly trends, signed categor
 - **WHEN** Overview has no imported records
 - **THEN** it explains the empty state and offers Imports without seeded financial values, invented trends or presumed income
 
+### Requirement: Show each month's status beside its total
+Overview SHALL show beside each month's total the month status that spending-and-proration defines, with each cause naming what is missing and linking to its source. Overview SHALL read coverage and the inbox, never the reverse.
+
+#### Scenario: Causes link to their source
+- **WHEN** a month is partial
+- **THEN** coverage holes link to the Imports timeline, open questions and unanswered PayPal items link to the inbox, and waiting payments link to Transactions filtered to "waiting for a file"
+
+#### Scenario: Labels carry through
+- **WHEN** a month contains a card-converted purchase without a linked charge and a USD account row
+- **THEN** Overview shows the labels "about" and "converted" that spending-and-proration defines wherever their amounts appear
+
 ### Requirement: Inspect category trends over calendar months
 The system SHALL expose a selected category's signed monthly series as well as total spending trends, preserving report basis and regularity. Unknown observation months SHALL remain gaps, not verified zero. Observed months SHALL link to their exact category contributions, with accessible tabular values.
 
@@ -76,11 +87,11 @@ The new dashboard SHALL require an explicit month, with independent regular/all 
 - **THEN** the retained values remain labeled with the earlier scope and stale status, and retry does not imply that new data succeeded
 
 ### Requirement: Compare observed periods honestly
-The dashboard SHALL show twelve calendar months ending at the selected month, missing observations as null and separate observed totals. Coverage SHALL remain calendar-unverified without evidence establishing completeness. Comparisons SHALL be provisional; percent change SHALL use the absolute prior net denominator and be unavailable for zero.
+The dashboard SHALL show twelve calendar months ending at the selected month, missing observations as null and separate observed totals. A month SHALL be calendar-verified only when it is complete under the coverage rules; otherwise coverage SHALL remain unverified. Comparisons SHALL be provisional; percent change SHALL use the absolute prior net denominator and be unavailable for zero.
 
 #### Scenario: Partial current month
-- **WHEN** a current month is compared with its predecessor
-- **THEN** the comparison names both calendar months and discloses provisional unverified coverage instead of claiming a full-month improvement from partial imports
+- **WHEN** a current month is compared with its predecessor and an account does not cover it
+- **THEN** the comparison names both calendar months and discloses the partial coverage instead of claiming a full-month improvement from partial imports
 
 #### Scenario: Zero or negative prior denominator
 - **WHEN** prior net spending is zero or negative
@@ -91,8 +102,8 @@ The dashboard SHALL show twelve calendar months ending at the selected month, mi
 - **THEN** its calendar total is unknown rather than verified zero and observed-month alternatives do not silently change the user's selected scope
 
 #### Scenario: Unresolved PayPal evidence
-- **WHEN** a selected month has unresolved PayPal interpretation, possible bank overlap or skipped import rows
-- **THEN** its coverage reasons remain visible beside the spending answer and linked to evidence even if the Notifications pop-out is closed
+- **WHEN** a selected month has unresolved PayPal interpretation, a possible overlap between PayPal and bank charges or a payment waiting for a file
+- **THEN** its coverage reasons remain visible beside the spending answer and linked to evidence
 
 ### Requirement: Drill down to exact report contributions
 Category, merchant and month drill-down SHALL preserve the report scope and snapshot, expose every signed contributor through bounded stable pagination and reconcile to its aggregate. Prorated allocations SHALL disclose attribution and original evidence separately. Stale snapshots SHALL require refresh rather than mixing pages.
@@ -102,7 +113,7 @@ Category, merchant and month drill-down SHALL preserve the report scope and snap
 - **THEN** drill-down shows that month's exact allocation and the original charge separately, without losing it through a posted-date transaction filter
 
 #### Scenario: Inspect offset contributors
-- **WHEN** the user opens a category containing expenses, refunds and unpaired incoming Transfers
+- **WHEN** the user opens a category containing expenses, refunds and expense offsets
 - **THEN** all signed contributing records remain reachable with exact scope and no expense-sign-only or absolute-amount filter silently dropping offsets
 
 #### Scenario: Data changes between pages

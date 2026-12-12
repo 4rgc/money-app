@@ -5,6 +5,7 @@ The building blocks of the app. Before adding or changing code, find the primiti
 ## Backend (`money/`)
 
 - **Schema and migrations**: `money/schema.py`. Versioned SQLite schema; every change is one atomic migration. adrs: [0013]
+- **Answer journal**: `money/answer_journal.py`. Append-only owner answers, undo rows, once-only baselines and effective-answer readers; nothing writes to it yet. adrs: [0010, 0013]
 - **Ledger**: `money/ledger.py`, `money/tabular.py`. CSV/TSV preview and commit, retained raw rows, review fields, report totals in signed CAD cents. adrs: [0002, 0004, 0005]
 - **Accounts**: `money/accounts.py`. Stable account IDs and creation receipts. adrs: [0010]
 - **HTTP adapter**: `money/server.py`. Loopback-only transport validation and routing; delegates every financial rule. adrs: [0001, 0002]

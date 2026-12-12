@@ -1,6 +1,6 @@
 # POC v2 play-through
 
-Answers [#29](https://github.com/4rgc/money-app/issues/29): when the samples and fixtures are played through POC v2, which assumptions hold, which break, and which inbox questions appear, disappear or change. The decisions are in [decisions.md](decisions.md). This page is throwaway-POC evidence, not a spec. The POC code (`money/poc`, `frontend/src/poc`, its tests and fixtures) lives only on the `poc/one-inbox` branch.
+Answers [#29](https://github.com/4rgc/money-app/issues/29): when the samples and fixtures are played through POC v2, which assumptions hold, which break, and which inbox questions appear, disappear or change. The decisions are in [decisions.md](decisions.md), added by PR #41 (the link is dead until it merges). This page is throwaway-POC evidence, not a spec. The POC code (`money/poc`, `frontend/src/poc`, its tests and fixtures) lives only on the `poc/one-inbox` branch.
 
 ## What v2 is
 

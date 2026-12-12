@@ -17,4 +17,4 @@ The owner wants to compare sample and real results side by side in one view.
 
 ## Source
 
-[One-inbox decisions S13 and S17](../poc-one-inbox/decisions.md).
+[One-inbox decisions S13 and S17](../poc-one-inbox/decisions.md). Decided in [#30](https://github.com/4rgc/money-app/issues/30) of the [one-inbox map](https://github.com/4rgc/money-app/issues/19).

@@ -17,4 +17,4 @@ Supported exports start carrying a reliable statement period, which could then p
 
 ## Source
 
-[One-inbox decisions C1–C7, I2, I5 and S16](../poc-one-inbox/decisions.md).
+[One-inbox decisions C1–C7, I2, I5 and S16](../poc-one-inbox/decisions.md). Decided in [#30](https://github.com/4rgc/money-app/issues/30) of the [one-inbox map](https://github.com/4rgc/money-app/issues/19).

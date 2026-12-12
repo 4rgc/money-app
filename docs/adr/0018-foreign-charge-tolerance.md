@@ -17,4 +17,4 @@ Measured on the owner's real data, the tolerance produces wrong links, or suppor
 
 ## Source
 
-[One-inbox decisions F2–F6 and their revisions](../poc-one-inbox/decisions.md).
+[One-inbox decisions F2–F6 and their revisions](../poc-one-inbox/decisions.md). Decided in [#30](https://github.com/4rgc/money-app/issues/30) of the [one-inbox map](https://github.com/4rgc/money-app/issues/19).

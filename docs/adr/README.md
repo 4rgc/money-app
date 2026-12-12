@@ -21,3 +21,7 @@ Format: `NNNN-short-title.md` with `Status`, `Date`, `Decision`, `Why`, `Revisit
 | [0013](0013-versioned-migrations.md) | Schema changes are versioned atomic migrations; live upgrades need a private backup and approval |
 | [0014](0014-backup-and-staged-restore.md) | Backups use SQLite's backup mechanism; restores are staged and validated before activation |
 | [0015](0015-agent-merge-gates.md) | Agent merges pass hard gates from `main` and two app reviewers; issue labels are not a trust boundary |
+| [0016](0016-derived-inbox.md) | The inbox and automatic matches are derived; only the owner's answers are stored |
+| [0017](0017-coverage-ranges.md) | Declared coverage ranges decide completeness, waiting and duplicates |
+| [0018](0018-foreign-charge-tolerance.md) | Foreign charges match within a tolerance after coverage; FX rules are never learned |
+| [0019](0019-separate-sample-instance.md) | Sample and fictional data run in a separate instance |

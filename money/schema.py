@@ -2,7 +2,7 @@
 import sqlite3
 
 
-CURRENT_SCHEMA_VERSION = 16
+CURRENT_SCHEMA_VERSION = 17
 
 
 _FOUNDATION_TABLES = (
@@ -481,6 +481,23 @@ def _migrate_import_ranges(db):
     _validate_foreign_keys(db)
 
 
+def _migrate_coverage_edits(db):
+    """Revisions for declared ranges, account stop dates and edit receipts."""
+    if 'revision' not in {row[1] for row in db.execute('PRAGMA table_info(import_ranges)')}:
+        db.execute('ALTER TABLE import_ranges ADD COLUMN revision INTEGER NOT NULL DEFAULT 1')
+    db.execute(f'''CREATE TABLE IF NOT EXISTS account_closures (
+        account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
+        closed_on TEXT NOT NULL CHECK(closed_on GLOB {_ISO_DATE}),
+        revision INTEGER NOT NULL DEFAULT 1)''')
+    db.execute('''CREATE TABLE IF NOT EXISTS coverage_receipts (
+        sequence INTEGER PRIMARY KEY,
+        operation_id TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL CHECK(kind IN ('range','close')),
+        payload TEXT NOT NULL,
+        result TEXT NOT NULL)''')
+    _validate_foreign_keys(db)
+
+
 def _validate_foreign_keys(db):
     violations = db.execute('PRAGMA foreign_key_check').fetchall()
     if violations:
@@ -586,6 +603,10 @@ def migrate(db):
     if version == 15:
         _apply(db, (), 16, _migrate_import_ranges)
         version = 16
+
+    if version == 16:
+        _apply(db, (), 17, _migrate_coverage_edits)
+        version = 17
 
     if version != CURRENT_SCHEMA_VERSION:
         raise sqlite3.DatabaseError('Database schema migration did not reach the current version.')

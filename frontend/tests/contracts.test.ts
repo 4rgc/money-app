@@ -390,7 +390,7 @@ test("network loss after a write is uncertain and is never replayed", async () =
 
 test("covered ranges parse, and impossible or reversed ranges are contract errors", async () => {
   const { parseImportRanges, parseImportPreview, validCoveredRange } = await import("../src/lib/api/ledger.ts")
-  const range = { import_id: 1, account_id: 2, account: "Fictional card", covered_from: "2026-09-01", covered_to: "2026-09-30", inferred: true }
+  const range = { import_id: 1, account_id: 2, account: "Fictional card", covered_from: "2026-09-01", covered_to: "2026-09-30", inferred: true, revision: 1 }
   assert.deepEqual(parseImportRanges([range]), [range])
   assert.throws(() => parseImportRanges([{ ...range, covered_from: "2026-10-01" }]))
   assert.throws(() => parseImportRanges([{ ...range, covered_to: "2026-02-30" }]))

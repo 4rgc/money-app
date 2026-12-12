@@ -1,7 +1,9 @@
 import {
   parseImportCommit,
   parseImportPreview,
+  parseAccountClosures,
   parseImportRanges,
+  parseCoverageWrite,
   validCoveredRange,
   type CoveredRange,
   parseMerchantResolution,
@@ -27,6 +29,12 @@ type Requests = {
     parse: (value: unknown) => T,
     body: Record<string, unknown>
   ) => Promise<ApiResult<T>>
+}
+
+const checkRevision = (expected: number) => (value: unknown) => {
+  const result = parseCoverageWrite(value)
+  if (result.revision !== expected + 1) throw new ContractError()
+  return result
 }
 
 export function createLedgerClient({ get, post }: Requests) {
@@ -130,6 +138,19 @@ export function createLedgerClient({ get, post }: Requests) {
       })
     },
     importRanges: () => get("/api/imports/ranges", parseImportRanges),
+    accountClosures: () => get("/api/accounts/closures", parseAccountClosures),
+    editImportRange: (import_id: number, covers: CoveredRange, expected_revision: number, operation_id: string) => {
+      operationId(operation_id)
+      if (!validCoveredRange(covers)) throw new Error("Invalid covered range edit.")
+      return post("/api/imports/range", checkRevision(expected_revision),
+        { import_id, covers, expected_revision, operation_id })
+    },
+    closeAccount: (account_id: number, closed_on: string, expected_revision: number, operation_id: string) => {
+      operationId(operation_id)
+      if (!validCoveredRange({ from: closed_on, to: closed_on })) throw new Error("Invalid account closure.")
+      return post("/api/accounts/close", checkRevision(expected_revision),
+        { account_id, closed_on, expected_revision, operation_id })
+    },
     commitImport: (token: string, selected: number[], covers?: CoveredRange) => {
       if (
         !token ||

@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
+from money import coverage
 from money.schema import migrate
 from money import accounts, merchant_rules, transfers
 from money.merchant_decision import resolve_merchant
@@ -410,11 +411,23 @@ class Ledger:
         """The date range each import covers, per account, oldest first."""
         return [{'import_id': r['import_id'], 'account_id': r['account_id'], 'account': r['account'],
                  'covered_from': r['covered_from'], 'covered_to': r['covered_to'],
-                 'inferred': bool(r['inferred'])}
+                 'inferred': bool(r['inferred']), 'revision': r['revision']}
                 for r in self.db.execute('''SELECT i.id AS import_id, i.account_id, i.account,
-                    r.covered_from, r.covered_to, r.inferred
+                    r.covered_from, r.covered_to, r.inferred, r.revision
                     FROM import_ranges r JOIN imports i ON i.id=r.import_id
                     ORDER BY i.account, r.covered_from, r.covered_to, i.id''')]
+
+    def edit_import_range(self, import_id, covers, expected_revision, operation_id):
+        return coverage.edit_range(self.db, import_id, covers, expected_revision, operation_id)
+
+    def close_account(self, account_id, closed_on, expected_revision, operation_id):
+        return coverage.close_account(self.db, account_id, closed_on, expected_revision, operation_id)
+
+    def account_closures(self):
+        return coverage.closures(self.db)
+
+    def coverage_receipt(self, operation_id):
+        return coverage.receipt(self.db, operation_id)
 
     def account_revision(self, account):
         destination = accounts.by_name(self.db, account)

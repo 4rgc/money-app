@@ -8,6 +8,7 @@ import { formatCadCents } from "@/lib/money/cad"
 import { validCoveredRange } from "../../lib/api/ledger.ts"
 import { useImportsSession } from "./session"
 import { PreviewRows } from "./PreviewRows"
+import { CoveredDates } from "./CoveredDates"
 import { AccountSetup } from "./AccountSetup"
 import { useControlFocus } from "./use-control-focus"
 import { AccountRules } from "../account-rules/AccountRules"
@@ -213,15 +214,7 @@ export function ImportsScreen() {
            onClick={() => void store.commit()}>{busy === "commit" ? "Importing…" : preview.adapter === "paypal" ? "Import all groups atomically" : "Import selected rows"}</Button>}
       </div>
     </section>
-    <section aria-labelledby="covered-ranges" className="space-y-2">
-      <h2 id="covered-ranges" className="text-lg font-semibold">Covered dates</h2>
-      {state.rangesState === "error" && <Alert variant="destructive">Covered dates could not be loaded. <Button variant="outline" onClick={() => void store.loadRanges()}>Retry</Button></Alert>}
-      {state.rangesState === "ready" && !state.ranges.length && <p className="text-sm text-muted-foreground">No imports yet.</p>}
-      {state.ranges.length > 0 && <ul className="divide-y rounded border">{state.ranges.map(range => <li key={range.import_id} className="flex flex-wrap justify-between gap-2 p-2 text-sm">
-        <span className="break-words">{range.account}</span>
-        <span>{range.covered_from} to {range.covered_to}{range.inferred ? " (inferred)" : ""}</span>
-      </li>)}</ul>}
-    </section>
+    <CoveredDates state={state} store={store} />
     {step === 0 && <AccountRules accounts={state.accounts} listState={state.accountList} suggestedAccountId={setup.adapter === "generic" ? setup.accountId : null} />}
   </div>
 }

@@ -11,15 +11,15 @@ def _category_questions(db):
             JOIN classification_decisions d ON d.transaction_id=t.id
             WHERE e.kind='purchase' AND t.category='Uncategorized' AND d.manual_override=0
             ORDER BY t.date,t.id'''):
-        groups.setdefault(row['description'], []).append(row)
+        groups.setdefault((row['account'], row['description']), []).append(row)
     questions = []
-    for description, rows in groups.items():
+    for (account, description), rows in groups.items():
         first = rows[0]
         count = len(rows)
         questions.append({
-            'id': f'category:{description}', 'kind': 'category',
+            'id': f'category:{account}:{description}', 'kind': 'category',
             'title': f'What category is {description}?',
-            'account': first['account'], 'date': first['date'],
+            'account': account, 'date': first['date'],
             'amount_cents': first['amount_cents'], 'description': description,
             'details': first['details'],
             'evidence': ('No confirmed rule matches this PayPal purchase.' if count == 1 else

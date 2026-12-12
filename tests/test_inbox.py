@@ -8,11 +8,11 @@ class InboxHTTPTests(HTTPFixture):
         self.assertEqual(status, 200, result)
         return result
 
-    def import_purchases(self, purchases):
-        account = self.post('/api/accounts', {'name': 'Fictional PayPal',
-            'account_type': 'paypal', 'operation_id': '1' * 32})['account']
+    def import_purchases(self, purchases, name='Fictional PayPal', op='1'):
+        account = self.post('/api/accounts', {'name': name,
+            'account_type': 'paypal', 'operation_id': op * 32})['account']
         rows = [pp_row('Express Checkout Payment', 'Completed', 'CAD', amount, name=name,
-                       date=date, transaction_id=f'fictional-sale-{index}')
+                       date=date, transaction_id=f'fictional-sale-{op}-{index}')
                 for index, (name, amount, date) in enumerate(purchases)]
         preview = self.post('/api/preview', {'source': paypal_csv(rows), 'account_id': account['id'],
             'mapping': {'adapter': 'paypal', 'date_format': '%m/%d/%Y'}})
@@ -57,3 +57,10 @@ class InboxHTTPTests(HTTPFixture):
             'expected_review_version': row['review_version'],
             'changes': {'kind': 'expense', 'category': 'Dining', 'irregular': False, 'group_name': ''}})
         self.assertEqual(self.inbox()['count'], 0)
+
+    def test_same_description_in_two_paypal_accounts_is_two_questions(self):
+        self.import_purchases([('Fictional Cafe', '-30.00', '11/21/2026')])
+        self.import_purchases([('Fictional Cafe', '-8.00', '11/22/2026')], 'Fictional PayPal two', '2')
+        found = self.inbox()['questions']
+        self.assertEqual([(q['account'], q['settles_count']) for q in found],
+                         [('Fictional PayPal', 1), ('Fictional PayPal two', 1)])

@@ -13,6 +13,7 @@ import { BackupScreen } from "@/features/backup"
 import { BackupSessionProvider } from "@/features/backup/session"
 import { WorkspaceBoundary } from "@/app/WorkspaceBoundary"
 import { ReviewScreen } from "@/features/review"
+import { InboxScreen } from "@/features/inbox"
 import { RulesScreen } from "@/features/rules"
 import { TransactionsScreen, TransactionsSessionProvider } from "@/features/transactions"
 import { ReviewSessionProvider } from "@/features/review/session"
@@ -25,6 +26,7 @@ const screens = {
   recurring: RecurringScreen,
   backup: BackupScreen,
   paypalReconciliation: ReconciliationScreen,
+  inbox: InboxScreen,
   review: ReviewScreen,
   transactions: TransactionsScreen,
   imports: ImportsScreen,

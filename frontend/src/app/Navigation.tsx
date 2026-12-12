@@ -13,9 +13,12 @@ import {
 } from "@/components/ui/sidebar"
 import { routes, type RouteKey } from "@/app/route"
 import { Button } from "@/components/ui/button"
+import { refreshInbox, useInbox } from "@/features/inbox/store"
+import { useEffect } from "react"
 
 const planningRoutes: readonly RouteKey[] = ["overview", "budgets", "recurring"]
 const dataRoutes: readonly RouteKey[] = [
+  "inbox",
   "review",
   "transactions",
   "imports",
@@ -30,6 +33,8 @@ type NavigationProps = {
 
 export function Navigation({ route }: NavigationProps) {
   const { isMobile, setOpenMobile } = useSidebar()
+  const { count } = useInbox()
+  useEffect(() => { if (route !== "inbox") void refreshInbox() }, [route])
   const closeMobileNavigation = () => {
     if (isMobile) setOpenMobile(false)
   }
@@ -88,7 +93,8 @@ export function Navigation({ route }: NavigationProps) {
           <SidebarGroupContent><SidebarMenu>{dataRoutes.map(key =>
             <SidebarMenuItem key={key}><SidebarMenuButton className="h-auto min-h-11 min-w-11 [&>span:last-child]:whitespace-normal [&>span:last-child]:overflow-visible [&>span:last-child]:text-clip" isActive={route === key}
               render={<a href={routes[key].hash} aria-current={route === key ? "page" : undefined} onClick={closeMobileNavigation} />}>
-              <span>{routes[key].title}</span>
+              <span>{routes[key].title}{key === "inbox" && !!count && <><span aria-hidden="true" className="ms-2 rounded-full bg-sidebar-primary px-2 text-xs text-sidebar-primary-foreground">{count}</span>
+                <span className="sr-only"> ({count} open)</span></>}</span>
             </SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu></SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>

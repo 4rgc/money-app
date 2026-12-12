@@ -26,6 +26,10 @@ Verified backup download and staged restore. Seed: `control seed`. Reach: `contr
 
 PayPal groups, problems and reconciliation previews. Seed: run `control execute --code-file frontend/tests/support/seed_legacy_paypal.py`. Reach: `control browse --path '#paypal-reconciliation'`. Check: `control request GET /api/paypal/problems`.
 
+### #inbox
+
+Read-only questions derived from the ledger, sorted by impact, with the open count on the Inbox link. Only PayPal purchase category questions exist so far. Seed: run `control execute --code-file frontend/tests/support/seed_inbox.py`. Reach: `control browse --path '#inbox'`. Check: `control request GET /api/inbox --contains questions`.
+
 ### #review
 
 Categorization queue for the ledger or prepared samples. Seed: `control seed`, then `control request POST /api/categorization/start --data '{"source":"ledger"}'`; without a local model running, groups wait in review. Reach: `control browse --path '#review'`. Check: `control request GET /api/categorization/info --contains sources`.
@@ -50,7 +54,7 @@ Optional merchant-label evaluation over prepared samples, kept apart from the le
 
 Workspace and imports: `/api/workspace`, `/api/accounts`, `/api/accounts/creation`, `/api/preview`, `/api/commit`, `/api/imports/status`, `/api/imports/source`, `/api/currency/source/preview`, `/api/currency/source`.
 
-Ledger and reports: `/api/transactions`, `/api/transactions/source`, `/api/update`, `/api/transfers`, `/api/report`, `/api/summary`, `/api/dashboard`, `/api/dashboard/transactions`.
+Ledger and reports: `/api/inbox`, `/api/transactions`, `/api/transactions/source`, `/api/update`, `/api/transfers`, `/api/report`, `/api/summary`, `/api/dashboard`, `/api/dashboard/transactions`.
 
 Categorization and rules: `/api/categorization/info`, `/api/categorization/start`, `/api/categorization/job`, `/api/categorization/groups`, `/api/categorization/transactions`, `/api/categorization/transaction-category`, `/api/categorization/approve`, `/api/categorization/rules`, `/api/categorization/rules/preview`, `/api/categorization/rules/update`, `/api/categorization/rules/transactions`, `/api/transaction-type-rules`, `/api/transaction-type-rules/preview`, `/api/transaction-type-rules/update`, `/api/transaction-type-rules/transactions`, `/api/merchant-rules`, `/api/merchant-rules/resolve`, `/api/merchants`, `/api/user-merchants`.
 

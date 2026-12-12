@@ -133,6 +133,7 @@ def commit_native(ledger, token, preview, selected):
                  row['source_timezone'], row['timestamp_utc']))
         foreign_rows.attach(ledger, batch, destination, rows, preview['mapping'])
         ledger._match_currency_automatically()
+    foreign_rows.revalue(ledger)
     del ledger.previews[token]
     return {'imported': len(selected)}
 

@@ -15,7 +15,7 @@ _MONEY = "typeof(amount_minor)='integer' AND amount_minor BETWEEN -9007199254740
 def legacy_cad_exclusions(db):
     return {row[0] for row in db.execute('''SELECT s.transaction_id FROM currency_sources s
         JOIN transactions t ON t.id=s.transaction_id
-        WHERE s.currency!='CAD' AND t.cad_basis IS NULL
+        WHERE (s.currency!='CAD' AND t.cad_basis IS NULL) OR t.cad_basis='unavailable'
         UNION SELECT s.transaction_id FROM paypal_currency_matches m
         JOIN currency_sources s ON s.id=m.outgoing_source_id
         WHERE s.transaction_id IS NOT NULL''')}

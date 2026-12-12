@@ -462,19 +462,6 @@ def _migrate_paypal_transfer_type(db):
                'RENAME TO confirmed_transaction_type_rules')
 
 
-def _migrate_foreign_rows(db):
-    """Transactions keep the original amount and currency of foreign-currency account rows."""
-    columns = {row[1] for row in db.execute('PRAGMA table_info(transactions)')}
-    for name, declaration in (
-        ('original_currency', 'TEXT'),
-        ('original_amount_minor', 'INTEGER'),
-        ('cad_basis', "TEXT CHECK(cad_basis IN ('converted','unavailable'))"),
-        ('cad_rate_date', 'TEXT'),
-    ):
-        if name not in columns:
-            db.execute(f'ALTER TABLE transactions ADD COLUMN {name} {declaration}')
-
-
 def _validate_foreign_keys(db):
     violations = db.execute('PRAGMA foreign_key_check').fetchall()
     if violations:
@@ -578,7 +565,8 @@ def migrate(db):
         version = 15
 
     if version == 15:
-        _apply(db, (), 16, _migrate_foreign_rows)
+        from money import foreign_rows
+        _apply(db, (), 16, foreign_rows.migrate)
         version = 16
 
     if version != CURRENT_SCHEMA_VERSION:

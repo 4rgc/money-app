@@ -1,13 +1,15 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from money import foreign_rows
+from money import foreign_rows, transfers
 from money.ledger import Ledger
 from money.reporting import Reporting
 from test_conversion_rules import seed_rates
 import test_currency_candidates as base
+from money.currency_candidates import candidates
 
 SOURCE = 'Date,Description,Amount\n2017-01-04,Fictional USD lunch,-20.00\n2017-01-07,Fictional USD refund,5.00\n'
 
@@ -62,35 +64,17 @@ class ForeignRowTests(unittest.TestCase):
                          (-2720, 'expense', 'converted'))
         self.assertEqual(foreign_rows.revalue(self.ledger), 0)
 
-    def test_rules_apply_when_a_late_rate_fills_in_an_untouched_row(self):
-        self.ledger.save_merchant_rule(scope='exact_description', value='Fictional USD lunch',
-                                       category='Dining', account='Fictional USD account')
-        first = self.load()['Fictional USD lunch']
-        self.assertEqual((first['category'], first['cad_basis']), ('Uncategorized', 'unavailable'))
-        seed_rates(self.db, '1.36')
-        foreign_rows.revalue(self.ledger)
-        rows = {row['description']: row for row in self.ledger.transactions()}
-        lunch = rows['Fictional USD lunch']
-        self.assertEqual((lunch['amount_cents'], lunch['category'], lunch['cad_basis']),
-                         (-2720, 'Dining', 'converted'))
-        self.assertEqual(len(rows), 2)
-
-    def test_a_late_rate_keeps_the_choices_made_on_a_row(self):
+    def test_a_late_rate_updates_the_row_in_place_and_keeps_the_owners_choices(self):
         row = self.load()['Fictional USD lunch']
         self.ledger.update(row['id'], {'kind': 'expense', 'category': 'Groceries',
                                        'irregular': False, 'group_name': ''})
+        ids = sorted(r['id'] for r in self.ledger.transactions())
         seed_rates(self.db, '1.36')
         foreign_rows.revalue(self.ledger)
-        kept = next(r for r in self.ledger.transactions() if r['id'] == row['id'])
+        rows = self.ledger.transactions()
+        self.assertEqual(sorted(r['id'] for r in rows), ids)
+        kept = next(r for r in rows if r['id'] == row['id'])
         self.assertEqual((kept['amount_cents'], kept['category']), (-2720, 'Groceries'))
-
-    def test_a_row_other_records_point_to_is_updated_in_place_not_deleted(self):
-        row = self.load()['Fictional USD lunch']
-        seed_rates(self.db, '1.36')
-        with patch.object(foreign_rows, '_referenced', return_value=True):
-            foreign_rows.revalue(self.ledger)
-        kept = next(r for r in self.ledger.transactions() if r['id'] == row['id'])
-        self.assertEqual((kept['amount_cents'], kept['cad_basis']), (-2720, 'converted'))
 
     def test_missing_rates_make_the_report_incomplete_even_after_review(self):
         row = self.load()['Fictional USD lunch']
@@ -99,23 +83,59 @@ class ForeignRowTests(unittest.TestCase):
         summary = self.ledger.report('2017-01')['summary']
         self.assertEqual((summary['foreign_rate_unavailable_count'], summary['incomplete']), (2, True))
 
-    def test_rows_stored_before_the_migration_become_transactions_on_open(self):
+    def test_rows_without_a_rate_never_pair_as_transfers(self):
+        other = self.ledger.create_account('Fictional second USD account', 'b' * 32)['account']
+        ids = []
+        for account, amount in ((self.account, '-20.00'), (other, '20.00')):
+            preview = self.ledger.preview(f'Date,Description,Amount\n2017-01-04,Fictional move,{amount}\n',
+                                          account_id=account['id'], mapping={'currency': 'USD'})
+            self.ledger.commit(preview['token'], [0])
+            ids.append(self.db.execute('SELECT max(id) FROM transactions').fetchone()[0])
+        with self.db:
+            self.db.execute("UPDATE transactions SET transfer_intent=1,kind='expense' WHERE id IN (?,?)", ids)
+            transfers.reconcile(self.db, ids)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM transfer_pairs').fetchone()[0], 0)
+
+    def downgrade(self):
+        """Rebuild the database as schema 15 saved it: native sources without transactions."""
         seed_rates(self.db, '1.36')
         self.load()
         with self.db:
-            self.db.execute('UPDATE currency_sources SET transaction_id=NULL')
+            self.db.execute('UPDATE currency_sources SET transaction_id=NULL,revision=1')
             self.db.execute('DELETE FROM transactions')
+            for name in ('original_currency', 'original_amount_minor', 'cad_basis', 'cad_rate_date'):
+                self.db.execute(f'ALTER TABLE transactions DROP COLUMN {name}')
+            self.db.execute('PRAGMA user_version=15')
         self.db.close()
-        reopened = Ledger(self.path)
-        self.addCleanup(reopened.db.close)
-        rows = {row['description']: row for row in reopened.transactions()}
+
+    def test_upgrade_gives_rows_saved_before_schema_16_a_transaction(self):
+        self.downgrade()
+        upgraded = Ledger(self.path)
+        self.addCleanup(upgraded.db.close)
+        rows = {row['description']: row for row in upgraded.transactions()}
         self.assertEqual(rows['Fictional USD lunch']['amount_cents'], -2720)
-        self.assertEqual(reopened.db.execute(
+        self.assertEqual((rows['Fictional USD lunch']['original_amount_minor'], rows['Fictional USD lunch']['cad_basis']),
+                         (-2000, 'converted'))
+        self.assertEqual(upgraded.db.execute(
             'SELECT count(*) FROM currency_sources WHERE transaction_id IS NULL').fetchone()[0], 0)
-        reopened.db.close()
+        self.assertEqual(upgraded.db.execute('SELECT source FROM imports').fetchone()[0], SOURCE)
+        upgraded.db.close()
         again = Ledger(self.path)
         self.addCleanup(again.db.close)
         self.assertEqual(len(again.transactions()), 2)
+
+    def test_a_failed_upgrade_changes_nothing(self):
+        self.downgrade()
+        with patch.object(foreign_rows, 'cad_value', side_effect=sqlite3.DatabaseError('interrupted')):
+            with self.assertRaises(sqlite3.DatabaseError):
+                Ledger(self.path)
+        check = sqlite3.connect(self.path)
+        self.addCleanup(check.close)
+        self.assertEqual(check.execute('PRAGMA user_version').fetchone()[0], 15)
+        self.assertNotIn('cad_basis', [row[1] for row in check.execute('PRAGMA table_info(transactions)')])
+        self.assertEqual(check.execute('SELECT count(*) FROM transactions').fetchone()[0], 0)
+        self.assertEqual(check.execute(
+            'SELECT count(*) FROM currency_sources WHERE transaction_id IS NULL').fetchone()[0], 2)
 
 
 class ForeignRowPayPalTests(unittest.TestCase):
@@ -133,6 +153,15 @@ class ForeignRowPayPalTests(unittest.TestCase):
         self.assertEqual(self.ledger.db.execute(
             'SELECT cad_amount_cents FROM paypal_native_events WHERE group_id=? AND event_key=?',
             key).fetchone()[0], None)
+
+    def test_a_row_without_a_rate_is_not_offered_as_a_currency_charge(self):
+        key = self.purchase(day='01/09/2017')
+        preview = self.ledger.preview('Date,Description,Amount\n2017-01-09,Fictional PayPal USD charge,-10.00\n',
+                                      account_id=self.visa, mapping={'currency': 'USD'})
+        self.ledger.commit(preview['token'], [0])
+        self.assertEqual(self.ledger.transactions()[0]['cad_basis'], 'unavailable')
+        self.assertEqual([item for item in candidates(self.ledger.db, *key)['items']
+                          if item['charge']['currency'] == 'USD'], [])
 
 
 if __name__ == '__main__':

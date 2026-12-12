@@ -1,5 +1,6 @@
 """Rows of foreign-currency accounts become ordinary transactions counted in CAD at their day's rate."""
 import json
+import sqlite3
 from fractions import Fraction
 
 from money import accounts, transfers
@@ -47,27 +48,12 @@ def attach(ledger, import_id, destination, rows, mapping):
         ledger._reconcile_paypal_funding()
 
 
-def _referenced(db, transaction_id):
-    return db.execute('''SELECT 1 FROM paypal_events WHERE transaction_id=?1
-        UNION ALL SELECT 1 FROM paypal_funding_matches WHERE transaction_id=?1
-        UNION ALL SELECT 1 FROM transfer_pairs WHERE debit_transaction_id=?1 OR credit_transaction_id=?1
-        UNION ALL SELECT 1 FROM reimbursement_allocations
-            WHERE incoming_transaction_id=?1 OR expense_transaction_id=?1
-        UNION ALL SELECT 1 FROM recurring_charges WHERE transaction_id=?1
-        UNION ALL SELECT 1 FROM paypal_native_events WHERE cad_transaction_id=?1''',
-        (transaction_id,)).fetchone() is not None
-
-
 def revalue(ledger):
-    """Fill in rows that were stored before their day's rate was published; returns how many.
+    """Fill in rows stored before their day's rate was published, in place; returns how many.
 
-    A row nobody has touched is stored again so merchant and type rules, and pairing, apply to its
-    value; a row the owner has reviewed keeps its choices and only gets its amount."""
+    No transaction id changes. Choices the owner already made on a row stay."""
     rates = ExchangeRates(ledger.db)
-    rows = ledger.db.execute('''SELECT t.id,t.kind,t.category,t.review_version,s.currency,s.precision,
-            s.amount_minor,s.source_date,
-            EXISTS(SELECT 1 FROM classification_decisions d
-                   WHERE d.transaction_id=t.id AND d.manual_override=1) manual
+    rows = ledger.db.execute('''SELECT t.id,t.kind,s.currency,s.precision,s.amount_minor,s.source_date
         FROM transactions t JOIN currency_sources s ON s.transaction_id=t.id
         WHERE t.cad_basis='unavailable' ''').fetchall()
     changed = 0
@@ -76,43 +62,53 @@ def revalue(ledger):
             value = cad_value(rates, row['currency'], row['precision'], row['amount_minor'], row['source_date'])
             if value is None:
                 continue
-            changed += 1
-            if row['kind'] == 'unreviewed' and row['category'] == 'Uncategorized' \
-                    and row['review_version'] == 0 and not row['manual'] and not _referenced(ledger.db, row['id']):
-                ledger.db.execute('UPDATE currency_sources SET transaction_id=NULL WHERE transaction_id=?', (row['id'],))
-                ledger.db.execute('DELETE FROM transactions WHERE id=?', (row['id'],))
-                continue
             kind = ('expense' if value[0] < 0 else 'income') if row['kind'] == 'unreviewed' else row['kind']
             ledger.db.execute('''UPDATE transactions SET amount_cents=?,kind=?,cad_basis='converted',
                 cad_rate_date=?,review_version=review_version+1 WHERE id=?''',
                 (value[0], kind, value[1], row['id']))
-    backfill(ledger)
+            changed += 1
     return changed
 
 
-def backfill(ledger):
-    """Give saved foreign-currency sources without a transaction one, without changing their source."""
-    imports = ledger.db.execute('''SELECT DISTINCT i.id,i.source,i.mapping,i.account_id
-        FROM imports i JOIN currency_sources s ON s.import_id=i.id
-        JOIN accounts a ON a.id=s.account_id
-        WHERE s.transaction_id IS NULL AND s.currency!='CAD' AND a.account_type='regular' ''').fetchall()
-    for batch in imports:
-        mapping = json.loads(batch['mapping'])
-        try:
-            headers, records = read_statement(batch['source'].removeprefix('﻿'), {mapping['description']})
-        except (ValueError, KeyError, TypeError):
-            continue
-        descriptions = {line: dict(zip(headers, values))[mapping['description']].strip()
-                        for line, values in records}
-        rows = [dict(source_row=row['source_row'], date=row['source_date'], currency=row['currency'],
-                     precision=row['precision'], amount_minor=row['amount_minor'],
-                     description=descriptions[row['source_row']])
-                for row in ledger.db.execute('''SELECT * FROM currency_sources
-                    WHERE import_id=? AND transaction_id IS NULL ORDER BY source_row''', (batch['id'],))
-                if row['source_row'] in descriptions]
-        if rows:
-            with ledger.db:
-                ledger.db.execute('BEGIN IMMEDIATE')
-                attach(ledger, batch['id'], accounts.get(ledger.db, batch['account_id']), rows,
-                       dict({'institution': ''}, **mapping))
-
+def migrate(db):
+    """Schema 16: keep the original amount and currency on transactions, and give rows saved by the
+    earlier native import a transaction. Runs in the migration transaction; the raw source is not changed."""
+    columns = {row[1] for row in db.execute('PRAGMA table_info(transactions)')}
+    for name, declaration in (
+        ('original_currency', 'TEXT'),
+        ('original_amount_minor', 'INTEGER'),
+        ('cad_basis', "TEXT CHECK(cad_basis IN ('converted','unavailable'))"),
+        ('cad_rate_date', 'TEXT'),
+    ):
+        if name not in columns:
+            db.execute(f'ALTER TABLE transactions ADD COLUMN {name} {declaration}')
+    factory, db.row_factory = db.row_factory, sqlite3.Row
+    try:
+        rates = ExchangeRates(db)
+        batches = db.execute('''SELECT DISTINCT i.id,i.source,i.mapping FROM imports i
+            JOIN currency_sources s ON s.import_id=i.id JOIN accounts a ON a.id=s.account_id
+            WHERE s.transaction_id IS NULL AND s.currency!='CAD' AND a.account_type='regular' ''').fetchall()
+        for batch in batches:
+            try:
+                column = json.loads(batch['mapping'])['description']
+                headers, records = read_statement(batch['source'].removeprefix('\ufeff'), {column})
+                descriptions = {line: dict(zip(headers, values))[column].strip() for line, values in records}
+            except (ValueError, KeyError, TypeError):
+                continue
+            for row in db.execute('''SELECT s.*,a.name FROM currency_sources s JOIN accounts a ON a.id=s.account_id
+                    WHERE s.import_id=? AND s.transaction_id IS NULL ORDER BY s.source_row''', (batch['id'],)).fetchall():
+                if row['source_row'] not in descriptions:
+                    continue
+                value = cad_value(rates, row['currency'], row['precision'], row['amount_minor'], row['source_date'])
+                cents = value[0] if value else 0
+                transaction = db.execute('''INSERT INTO transactions(import_id,source_row,account,date,description,
+                    amount_cents,kind,account_id,original_currency,original_amount_minor,cad_basis,cad_rate_date)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
+                    (batch['id'], row['source_row'], row['name'], row['source_date'], descriptions[row['source_row']],
+                     cents, 'expense' if cents < 0 else 'income' if cents > 0 else 'unreviewed', row['account_id'],
+                     row['currency'], row['amount_minor'], 'converted' if value else 'unavailable',
+                     value[1] if value else None)).lastrowid
+                db.execute('UPDATE currency_sources SET transaction_id=?,revision=revision+1 WHERE id=?',
+                           (transaction, row['id']))
+    finally:
+        db.row_factory = factory

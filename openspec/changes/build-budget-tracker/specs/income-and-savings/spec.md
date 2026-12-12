@@ -235,7 +235,7 @@ The expected-value path SHALL use an inclusive absolute elapsed-time limit of 72
 - **THEN** the system uses source calendar-day distance, accepts at most three days for the automatic window, and does not fabricate intraday closeness
 
 ### Requirement: Link a near charge only by an explicit answer
-When a purchase has no automatic link, the inbox SHALL let the owner pick a current compatible charge, including alternatives outside the automatic limits, or answer that it was something else. Saving the answer SHALL atomically save one link and its supported valuation, preserve source identities and metadata, and prevent duplicate use. Protected merchant or linked conflicts SHALL require separate resolution. Learning SHALL require separate consent.
+When a purchase has no automatic link, the inbox SHALL let the owner pick a current compatible charge, including alternatives outside the automatic limits, or answer that it was something else. Saving the answer SHALL atomically save one link and its supported valuation, preserve source identities and metadata, and prevent duplicate use. Protected merchant or linked conflicts SHALL require separate resolution. Answers SHALL NOT create or change FX rules.
 
 #### Scenario: User chooses among near charges
 - **WHEN** the question lists several near charges and the owner picks one

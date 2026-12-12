@@ -389,6 +389,11 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                         offset=_bounded_int(query.get('offset', '0'), 'Offset', 0, 1_000_000),
                         limit=_bounded_int(query.get('limit', '20'), 'Limit', 1, 100),
                         snapshot_id=query.get('snapshot_id')))
+                if parsed.path == '/api/inbox':
+                    from money.inbox import inbox
+                    if parsed.query:
+                        raise ValueError('The inbox does not accept query filters.')
+                    return self.send(200, dict(inbox(ledger.db), workspace_id=current_workspace))
                 if parsed.path == '/api/paypal/native-purchases/operations':
                     from money.paypal_native_review import NativeReview
                     query = _query(parsed.query, {'operation_id'}, {'operation_id'})

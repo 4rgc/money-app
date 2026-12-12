@@ -42,15 +42,18 @@ test("unreadable impact counts the PayPal rows held out of totals", () => {
   assert.equal(impactText(found, cents => `$${cents / 100}`), "Keeps 2 PayPal rows out of your totals")
 })
 
+// The store binds `fetch` once when it loads, so one stub forwards to whichever handler a test sets.
+let handler: () => Promise<Response> = () => Promise.reject(new Error("no handler"))
+globalThis.fetch = (() => handler()) as typeof fetch
+const jsonResponse = (body: unknown) => {
+  const response = new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
+  Object.defineProperty(response, "url", { value: "http://127.0.0.1/api/inbox" })
+  return response
+}
+
 test("a background count refresh cannot supersede a visit that is still loading", async () => {
   const pending: Array<(body: unknown) => void> = []
-  globalThis.fetch = (() => new Promise<Response>(resolve => {
-    pending.push(body => {
-      const response = new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
-      Object.defineProperty(response, "url", { value: "http://127.0.0.1/api/inbox" })
-      resolve(response)
-    })
-  })) as typeof fetch
+  handler = () => new Promise<Response>(resolve => { pending.push(body => resolve(jsonResponse(body))) })
   const { refreshInbox, inboxState } = await import("../src/features/inbox/store.ts")
   const visit = refreshInbox(true)
   const background = refreshInbox()
@@ -59,4 +62,15 @@ test("a background count refresh cannot supersede a visit that is still loading"
   await Promise.all([visit, background])
   assert.equal(inboxState().questions.length, 2)
   assert.equal(inboxState().count, 2)
+})
+
+test("a visit whose read fails still releases the guard, so a later background refresh runs", async () => {
+  let calls = 0
+  handler = () => { calls += 1; return Promise.reject(new Error("fictional network failure")) }
+  const { refreshInbox, inboxState } = await import("../src/features/inbox/store.ts")
+  await refreshInbox(true).catch(() => undefined)
+  assert.equal(calls, 1)
+  assert.notEqual(inboxState().error, "")
+  await refreshInbox().catch(() => undefined)
+  assert.equal(calls, 2)
 })

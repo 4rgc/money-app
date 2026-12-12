@@ -3,8 +3,7 @@ import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ScrollRegion } from "@/components/shared/ScrollRegion"
-import { formatCadCents } from "@/lib/money/cad"
-import { emptyFilters, filterError, filterTransactions, kindLabels, transactionKey } from "./model"
+import { amountDisplay, emptyFilters, filterError, filterTransactions, kindLabels, transactionKey } from "./model"
 import { useAllocationsSession, useTransactionsSession } from "./session"
 import { TransactionFilters } from "./TransactionFilters"
 import { TransactionEditor } from "./TransactionEditor"
@@ -108,7 +107,12 @@ export function TransactionsScreen() {
                   {state.drafts[transactionKey(row.id)] && <Badge variant="outline">Draft retained</Badge>}
                   {state.writes[transactionKey(row.id)] && <Badge variant="outline">{state.writes[transactionKey(row.id)].status}</Badge>}
                 </td>
-                <td className="whitespace-nowrap p-3 align-top tabular-nums">{formatCadCents(row.amount_cents)}</td>
+                <td className="whitespace-nowrap p-3 align-top tabular-nums">{(() => {
+                  const shown = amountDisplay(row)
+                  return <>{shown.cad}
+                    {shown.label && <span className="block text-xs text-muted-foreground">{shown.label === "converted" ? "converted" : "CAD value unavailable, no rate"}</span>}
+                    {shown.original && <span className="block text-xs text-muted-foreground">{shown.original}{shown.rateDate ? ` at the ${shown.rateDate} rate` : ""}</span>}</>
+                })()}</td>
                 <td className="p-3 align-top">
                   {row.transfer_status === "paired" ? "Personal transfer"
                     : row.transfer_status === "legacy" ? "Previously confirmed transfer"

@@ -1,5 +1,5 @@
 import type { ReviewFields, Transaction } from "@/lib/api/ledger"
-import { parseCadCents } from "@/lib/money/cad"
+import { formatCadCents, parseCadCents } from "@/lib/money/cad"
 
 export const kindLabels = {
   unreviewed: "Unreviewed", expense: "Expense", income: "Income",
@@ -76,4 +76,26 @@ export type KnowledgeForm = {
 export const emptyKnowledge: KnowledgeForm = {
   merchantId: "", name: "", country: "", remember: false, allAccounts: false,
   institution: "", alwaysReview: false, includeCategory: false,
+}
+
+// Mirrors PRECISION in money/conversion_rules.py: JPY has no minor unit.
+const minorDigits: Record<string, number> = { CAD: 2, USD: 2, EUR: 2, GBP: 2, JPY: 0 }
+export function formatMinor(minor: number, currency: string): string {
+  const digits = minorDigits[currency] ?? 2
+  const absolute = BigInt(Math.abs(minor)), unit = 10n ** BigInt(digits)
+  const text = digits === 0 ? `${absolute}`
+    : `${absolute / unit}.${(absolute % unit).toString().padStart(digits, "0")}`
+  return `${minor < 0 ? "-" : ""}${text} ${currency}`
+}
+export type AmountDisplay = {
+  cad: string; label: "converted" | "no rate" | null; original: string | null; rateDate: string | null
+}
+export function amountDisplay(row: Transaction): AmountDisplay {
+  const original = row.original_currency != null && row.original_amount_minor != null
+    ? formatMinor(row.original_amount_minor, row.original_currency) : null
+  if (row.cad_basis === "unavailable")
+    return { cad: "Unavailable", label: "no rate", original, rateDate: null }
+  if (row.cad_basis === "converted")
+    return { cad: formatCadCents(row.amount_cents), label: "converted", original, rateDate: row.cad_rate_date ?? null }
+  return { cad: formatCadCents(row.amount_cents), label: null, original: null, rateDate: null }
 }

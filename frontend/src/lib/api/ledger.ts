@@ -51,6 +51,10 @@ export type Transaction = ReviewFields & {
   merchant_id?: string
   merchant_name?: string
   category_provenance?: string
+  original_currency?: string | null
+  original_amount_minor?: number | null
+  cad_basis?: "converted" | "unavailable" | null
+  cad_rate_date?: string | null
 }
 
 export type Summary = {
@@ -220,6 +224,14 @@ export function parseTransaction(value: unknown): Transaction {
     ...(optional(item, "category_provenance", text) !== undefined
       ? { category_provenance: text(item.category_provenance) }
       : {}),
+    ...(optional(item, "cad_basis", (raw) =>
+      raw === null ? null : oneOf(raw, ["converted", "unavailable"] as const)) === undefined ? {} : {
+      original_currency: optional(item, "original_currency", (raw) => raw === null ? null : text(raw)) ?? null,
+      original_amount_minor: optional(item, "original_amount_minor", (raw) => raw === null ? null : integer(raw)) ?? null,
+      cad_basis: optional(item, "cad_basis", (raw) =>
+        raw === null ? null : oneOf(raw, ["converted", "unavailable"] as const)) ?? null,
+      cad_rate_date: optional(item, "cad_rate_date", (raw) => raw === null ? null : text(raw)) ?? null,
+    }),
   }
 }
 

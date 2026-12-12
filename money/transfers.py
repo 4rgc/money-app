@@ -136,6 +136,12 @@ def reconcile(db, transaction_ids, *, exclude_transaction_ids=()):
     changed_ids = set(transaction_ids)
     from money.currency_storage import legacy_cad_exclusions
     excluded = json.dumps(sorted(set(exclude_transaction_ids) | legacy_cad_exclusions(db)))
+    from money.answer_journal import rejected_pairs
+    rejected = rejected_pairs(db)
+
+    def allowed(first, others):
+        return [other for other in others
+                if frozenset((f'transaction:{first}', f'transaction:{other}')) not in rejected]
     pairs = []
     for transaction_id in changed_ids:
         row = db.execute('''SELECT t.id,t.account_id,t.amount_cents
@@ -148,28 +154,28 @@ def reconcile(db, transaction_ids, *, exclude_transaction_ids=()):
             (transaction_id, excluded)).fetchone()
         if row is None:
             continue
-        opposite = db.execute('''SELECT count(*) count,min(t.id) id
+        opposites = allowed(transaction_id, [r[0] for r in db.execute('''SELECT t.id
             FROM transactions t WHERE t.transfer_intent=1 AND t.kind='expense'
               AND t.amount_cents=? AND t.account_id != ?
               AND NOT EXISTS (SELECT 1 FROM json_each(?) blocked
                 WHERE CAST(blocked.value AS INTEGER)=t.id)
               AND NOT EXISTS (SELECT 1 FROM transfer_pairs p
                 WHERE p.debit_transaction_id=t.id OR p.credit_transaction_id=t.id)''',
-            (-row['amount_cents'], row['account_id'], excluded)).fetchone()
-        if opposite['count'] != 1:
+            (-row['amount_cents'], row['account_id'], excluded))])
+        if len(opposites) != 1:
             continue
-        candidate_id = opposite['id']
+        candidate_id = opposites[0]
         candidate = db.execute('SELECT account_id FROM transactions WHERE id=?',
                                (candidate_id,)).fetchone()
-        reverse = db.execute('''SELECT count(*) count,min(t.id) id
+        reverse = allowed(candidate_id, [r[0] for r in db.execute('''SELECT t.id
             FROM transactions t WHERE t.transfer_intent=1 AND t.kind='expense'
               AND t.amount_cents=? AND t.account_id != ?
               AND NOT EXISTS (SELECT 1 FROM json_each(?) blocked
                 WHERE CAST(blocked.value AS INTEGER)=t.id)
               AND NOT EXISTS (SELECT 1 FROM transfer_pairs p
                 WHERE p.debit_transaction_id=t.id OR p.credit_transaction_id=t.id)''',
-            (row['amount_cents'], candidate['account_id'], excluded)).fetchone()
-        if reverse['count'] == 1 and reverse['id'] == transaction_id:
+            (row['amount_cents'], candidate['account_id'], excluded))])
+        if reverse == [transaction_id]:
             pairs.append((transaction_id, candidate_id))
 
     inserted = set()

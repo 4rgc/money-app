@@ -88,10 +88,8 @@ class PayPalReprocessing:
             destination = {'id': group['account_id'], 'name': group['name'], 'account_type': 'paypal'}
             ledger._reprocess_paypal_group(group['id'], destination)
             processed += 1
-        if processed:
-            ledger._reconcile_paypal_funding()
-        from money.currency_matching import run_automatic
-        matches = run_automatic(ledger.db, operation_id=operation_id, group_ids=set(group_ids))
+        from money.refresh import refresh
+        matches = refresh(ledger.db, operation_id=operation_id, group_ids=set(group_ids))
         if self._protected(ledger) != protected:
             raise Conflict('Reprocessing would change a protected manual or linked financial decision.')
         current = self._targets(ledger, group_ids)

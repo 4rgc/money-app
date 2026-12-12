@@ -506,11 +506,7 @@ class Ledger:
                        category_set_version,category_provenance,manual_override)
                       VALUES((SELECT max(id) FROM transactions),'accepted',?,?,'confirmed-category-v1',?,?,0)''',
                           (category_rule['category'],NORMALIZATION_VERSION,CATEGORY_SET_VERSION,provenance))
-            if batch_transfer_ids:
-                transfers.reconcile(self.db, batch_transfer_ids)
-            if batch_paypal_transfer_ids:
-                self._reconcile_paypal_funding()
-            self._match_currency_automatically()
+            self._refresh()
         del self.previews[token]
         return {'imported': len(selected)}
 
@@ -571,8 +567,7 @@ class Ledger:
                 'SELECT id FROM paypal_groups WHERE account_id=?', (destination['id'],)))
             for group_id in dict.fromkeys(affected_groups):
                 self._reprocess_paypal_group(group_id, destination)
-            self._reconcile_paypal_funding()
-            self._match_currency_automatically()
+            self._refresh()
             del self.previews[token]
         return {'imported': sum(1 for group in preview['rows']
                                 for event in group['events']
@@ -787,6 +782,10 @@ class Ledger:
             from money.currency_matching import run_automatic
             run_automatic(self.db)
 
+    def _refresh(self):
+        from money import refresh
+        refresh.refresh(self.db, currency=self.automatic_currency_matching)
+
     def _reconcile_paypal_funding(self):
         """Match unique mutual nearest opposite CAD movements within seven days."""
         self.reconcile_paypal_funding(self.db)
@@ -814,6 +813,8 @@ class Ledger:
         from money.currency_storage import legacy_cad_exclusions
         excluded = legacy_cad_exclusions(db)
         banks = [bank for bank in banks if bank['id'] not in excluded]
+        from money.answer_journal import rejected_pairs
+        rejected = rejected_pairs(db)
         event_candidates = {}
         bank_candidates = {}
         for event in events:
@@ -821,6 +822,9 @@ class Ledger:
             candidates = []
             for bank in banks:
                 if event['account_id'] == bank['account_id'] or event['amount_cents'] != -bank['amount_cents']:
+                    continue
+                if frozenset((f"paypal_group:{event['group_id']}",
+                              f"transaction:{bank['id']}")) in rejected:
                     continue
                 distance = abs((datetime.fromisoformat(event['date']) -
                                 datetime.fromisoformat(bank['date'])).days)

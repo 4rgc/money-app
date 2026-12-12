@@ -71,3 +71,19 @@ def baseline(db, table_name, row_id):
     row = db.execute('SELECT fields FROM answer_baselines WHERE table_name=? AND row_id=?',
                      (table_name, row_id)).fetchone()
     return json.loads(row[0]) if row else None
+
+
+def rejected_pairs(db):
+    """Pairs the owner rejected, as frozensets of two subjects.
+
+    A rejection answer is kind 'reject_match' on one subject with value {"other": <subject>}.
+    Undoing it makes the pair eligible again.
+    """
+    pairs = set()
+    for row in db.execute("""SELECT a.subject,a.value FROM answer_journal a
+        WHERE a.kind='reject_match' AND a.undoes_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM answer_journal u WHERE u.undoes_id=a.id)"""):
+        other = json.loads(row[1]).get('other') if isinstance(json.loads(row[1]), dict) else None
+        if other:
+            pairs.add(frozenset((row[0], other)))
+    return pairs

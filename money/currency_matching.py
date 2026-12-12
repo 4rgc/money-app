@@ -137,6 +137,8 @@ def run_automatic(db, *, operation_id=None, group_ids=None, rates=None):
     if not db.execute("SELECT 1 FROM paypal_native_events WHERE kind='purchase' LIMIT 1").fetchone():
         return []
     rates = rates or ExchangeRates(db)
+    from money.answer_journal import rejected_pairs
+    rejected = rejected_pairs(db)
     matched = []
     for entry in evaluate(db, rates=rates)['purchases']:
         purchase = entry['purchase']
@@ -144,6 +146,10 @@ def run_automatic(db, *, operation_id=None, group_ids=None, rates=None):
                 or (group_ids is not None and purchase['group_id'] not in group_ids)):
             continue
         charge = entry['outcome']['automatic_charge']
+        if charge['transaction_id'] is not None and frozenset((
+                f"paypal_group:{purchase['group_id']}",
+                f"transaction:{charge['transaction_id']}")) in rejected:
+            continue
         db.execute('SAVEPOINT currency_automatic')
         try:
             matched.append(_match(db, purchase['group_id'], purchase['event_key'],

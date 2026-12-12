@@ -232,3 +232,43 @@ jobs:
           head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha)
           count=$(gh api "repos/${{ github.repository }}/pulls/$PR/reviews" --jq "[.[] | select(.commit_id == \"$head\" and .user.login == \"$REVIEWER\")] | length")
           [ "$count" -gt 0 ] || { echo "::error::$REVIEWER posted no review on $head"; exit 1; }
+
+  # GitHub counts no GitHub App review toward branch protection's required approvals, so main requires this check
+  # instead (approvals required: 0). It passes only when both review apps approved the PR's current head commit, so
+  # a later push needs fresh approvals. Both apps are separate from the implement agent app that pushes, so neither
+  # can approve its own push. High-risk PRs fail here because the review agent comments instead of approving; the
+  # owner merges those. Reviews are posted by the two jobs above, so this runs after them. A review submitted any
+  # other way updates the check only on the next push, or when the owner re-runs this job from the PR's checks.
+  approvals:
+    needs: [review, security]
+    # Runs on every pull_request_target event, even when a review job was skipped: a skipped required check counts
+    # as passing on GitHub, so this job must always report, and fail instead of skipping.
+    if: ${{ always() && github.event_name == 'pull_request_target' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Only same-repo, ready PRs can pass
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          [ "$HEAD_REPO" = "${{ github.repository }}" ] || { echo "::error::PR from $HEAD_REPO; agents don't review forks, so the owner merges it."; exit 1; }
+          [ "$DRAFT" != "true" ] || { echo "::error::Draft PR; this check runs again when it's marked ready."; exit 1; }
+      - name: Both review agents approved the head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          missing=""
+          for reviewer in '4rgc-review-agent[bot]' '4rgc-security-agent[bot]'; do
+            # As in GitHub's own rule, the reviewer's latest review on the head commit that isn't a plain comment decides.
+            state=$(gh api "repos/$REPO/pulls/$PR/reviews?per_page=100" --paginate \
+              --jq ".[] | select(.commit_id == \"$head\" and .user.login == \"$reviewer\" and .state != \"COMMENTED\") | .state" | tail -1)
+            state=${state:-NONE}
+            echo "$reviewer on ${head:0:7}: $state"
+            [ "$state" = "APPROVED" ] || missing="$missing $reviewer"
+          done
+          [ -z "$missing" ] && { echo "Both review agents approved ${head:0:7}."; exit 0; }
+          echo "::error::Not approved on ${head:0:7} by:$missing. The owner merges this PR."; exit 1

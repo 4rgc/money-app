@@ -364,12 +364,16 @@ The system SHALL preserve native purchase and movement amounts with explicit cur
 - **THEN** a revision-bound preview and explicit confirmation identify affected records and reports before derived changes, preserving original source values and protected decisions
 
 ### Requirement: Calculate account-specific expected charges
-The system SHALL retain explicitly configured effective-dated conversion rules tied to stable funding-account identities. Rules SHALL identify billing currency, dated exchange-rate source and direction, rate-date policy, conversion fee and rounding. Expected charges SHALL be calculated separately for each eligible account in its billing currency using exact decimal or rational arithmetic. Missing or conflicting rules or rates SHALL leave the estimate unavailable, not guessed.
+The system SHALL retain explicitly configured effective-dated conversion rules tied to stable funding-account identities. Rules SHALL identify billing currency, dated exchange-rate source and direction, rate-date policy, conversion fee and rounding. Expected charges SHALL be calculated separately for each eligible account in its billing currency using exact decimal or rational arithmetic. With no rule the Bank of Canada rate SHALL apply; a missing rate or rule conflict SHALL mean no estimate.
 
 #### Scenario: Account applies a percentage conversion fee
 - **WHEN** a foreign purchase is expected to be converted to CAD by an account configured with a 2.5 percent fee
 - **THEN** the expected amount uses the dated foreign-to-CAD rate multiplied by 1.025, records the applied rule/rate/date, and is labeled expected rather than an actual posted cost
 - **AND** the calculation applies the account rule's rounding without binary floating-point financial arithmetic
+
+#### Scenario: Account has no FX rule
+- **WHEN** a foreign purchase could have been paid by an account with no entered FX rule
+- **THEN** its "about" estimate uses the dated Bank of Canada rate alone, with no fee, as ADR 0018 decides
 
 #### Scenario: Account is charged in the purchase currency
 - **WHEN** the account's billing currency matches the purchase and no applicable conversion is evidenced or configured

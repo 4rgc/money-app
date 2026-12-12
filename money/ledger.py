@@ -43,11 +43,19 @@ class Ledger:
             raise
         self._restore_import_coverage()
 
-    def _restore_import_coverage(self):
-        legacy_imports = self.db.execute('''
+    def import_omissions(self):
+        """Raw omitted_by_month JSON per import; None when an import has no known coverage."""
+        return [row[0] for row in self.db.execute('''SELECT omitted_by_month
+            FROM imports LEFT JOIN import_coverage ON import_coverage.import_id=imports.id''')]
+
+    def _imports_without_coverage(self):
+        return self.db.execute('''
             SELECT id, source, mapping FROM imports
             WHERE id NOT IN (SELECT import_id FROM import_coverage)
         ''').fetchall()
+
+    def _restore_import_coverage(self):
+        legacy_imports = self._imports_without_coverage()
         if not legacy_imports:
             return
         with self.db:

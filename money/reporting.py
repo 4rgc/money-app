@@ -55,8 +55,7 @@ class Reporting:
             yield rows, groups, allocations, remainders, annual, coverage, identity, budgets
 
     def _coverage_data(self):
-        imports = [row[0] for row in self.db.execute('''SELECT omitted_by_month
-            FROM imports LEFT JOIN import_coverage ON import_coverage.import_id=imports.id''')]
+        imports = self.ledger.import_omissions()
         unresolved = [row[0] for row in self.db.execute('''SELECT g.date FROM paypal_groups g
             LEFT JOIN paypal_group_problems p ON p.group_id=g.id
             WHERE g.status='unresolved' OR (p.group_id IS NOT NULL AND NOT (

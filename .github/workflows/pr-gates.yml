@@ -42,7 +42,7 @@ jobs:
       - name: Only the owner may change owner-only paths
         if: ${{ !cancelled() }}
         run: |
-          pattern='^(\.github/|\.githooks/|\.claude/|\.agents/|\.codex/|\.opencode/|scripts/|frontend/dev-proxy\.ts$|AGENTS\.md$|CLAUDE\.md$|\.nvmrc$|\.npmrc$|\.mcp\.json$|requirements[^/]*\.txt$|pyproject\.toml$|(frontend/)?package(-lock)?\.json$)|(^|/)\.git(ignore|attributes)$|(^|/)(vite|vitest|playwright|eslint|postcss|tailwind|babel|webpack|rollup)\.config\.[cm]?[jt]sx?$'
+          pattern='^(\.github/|\.githooks/|\.claude/|\.agents/|\.codex/|\.opencode/|scripts/|frontend/dev-proxy\.ts$|\.nvmrc$|\.npmrc$|\.mcp\.json$|requirements[^/]*\.txt$|pyproject\.toml$|(frontend/)?package(-lock)?\.json$)|(^|/)\.git(ignore|attributes)$|(^|/)(AGENTS|CLAUDE)\.md$|(^|/)(vite|vitest|playwright|eslint|postcss|tailwind|babel|webpack|rollup)\.config\.[cm]?[jt]sx?$'
           files=$(cut -f1,2 "$RUNNER_TEMP/files.tsv" | tr '\t' '\n' | grep -E "$pattern" | sort -u || true)
           if [ -z "$files" ]; then echo "No owner-only paths changed."; exit 0; fi
           if [ "$AUTHOR" = "$OWNER" ]; then echo "The owner changed:"; echo "$files"; exit 0; fi

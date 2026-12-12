@@ -10,8 +10,8 @@
 /.codex/             @4rgc
 /.opencode/          @4rgc
 /scripts/            @4rgc
-/AGENTS.md           @4rgc
-/CLAUDE.md           @4rgc
+AGENTS.md            @4rgc
+CLAUDE.md            @4rgc
 /.nvmrc              @4rgc
 /.npmrc              @4rgc
 /.mcp.json           @4rgc

@@ -46,12 +46,17 @@ An allocation SHALL lower that expense's cost. Allocations SHALL NOT exceed the 
 - **THEN** it reads "Already paid back" and cannot be selected
 
 ### Requirement: Split a repayment in a list-and-detail editor
-Selecting several expenses SHALL open a split editor in the list-and-detail layout: expenses with search and checkboxes on the left, selected expenses with editable amounts and full, 1/2, 1/3 and 1/4 buttons on the right, and a running "Allocated $X of $Y, $Z left over (counts as income)". Amounts SHALL be prefilled in proportion to each expense's remaining cost, with whole cents assigned by largest remainder so the allocations sum exactly to the repayment, then adjusted by the owner.
+Selecting several expenses SHALL open a split editor in the list-and-detail layout: expenses with search and checkboxes on the left, selected expenses with editable amounts and full, 1/2, 1/3 and 1/4 buttons on the right, and a running "Allocated $X of $Y, $Z left over (counts as income)". Amounts SHALL be prefilled in proportion to each expense's remaining cost, capped at that cost, then adjusted by the owner.
 
 #### Scenario: Split across several expenses
 - **WHEN** the owner selects several expenses for one repayment
 - **THEN** a split editor opens in the list-and-detail layout with expenses and search on the left and the selected ones on the right with editable amounts and full, 1/2, 1/3 and 1/4 buttons, showing a running "Allocated $X of $Y, $Z left over (counts as income)"
 - **AND** amounts are prefilled in proportion to each expense's remaining cost, only what is left after typed amounts is shared across untouched rows, and search results carry share labels
+
+#### Scenario: Prefill rounds to whole cents within each cost
+- **WHEN** the prefill is computed
+- **THEN** whole cents are assigned by largest remainder and no amount exceeds that expense's remaining cost
+- **AND** any part of the repayment beyond the selected expenses' remaining cost is left over and counts as income
 
 #### Scenario: Phone split editor
 - **WHEN** the owner opens the split editor on a phone

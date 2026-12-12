@@ -13,10 +13,11 @@ HEADERS = (
     'Transaction ID', 'Item Title',
 )
 VERSION = 'paypal-csv-v1'
-INTERPRETATION_VERSION = 'paypal-evidence-roles-v4'
+INTERPRETATION_VERSION = 'paypal-evidence-roles-v5'
 _PAYMENTS = {'PreApproved Payment Bill User Payment', 'Express Checkout Payment'}
 _DEPOSITS = {'Bank Deposit to PP Account', 'General Card Deposit'}
 _WITHDRAWALS = {'User Initiated Withdrawal', 'General Card Withdrawal'}
+_PERSONAL_RECEIVED = {'General Payment', 'Payment Received'}
 _CURRENCIES = {'CAD': 2, 'USD': 2, 'EUR': 2, 'JPY': 0, 'GBP': 2}
 
 
@@ -92,6 +93,22 @@ def _unresolved(stamp, rows, reason, problem_kind='unsupported_lifecycle'):
                 time=stamp[1], timezone=stamp[2], description='', amount_cents=None,
                 reason=reason, problem_kind=problem_kind, events=[],
                 evidence=[r['source_row'] for r in rows])
+
+
+def _received_personal_payment(stamp, rows):
+    """A lone completed, named, incoming personal payment awaits "What was this money?"."""
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if (row['cells']['Type'].strip() not in _PERSONAL_RECEIVED
+            or row['cells']['Status'].strip() != 'Completed'
+            or row['amount_minor'] <= 0 or not row['cells']['Name'].strip()):
+        return None
+    group = _unresolved(stamp, rows, 'Personal payment received through PayPal.',
+                        'personal_payment_received')
+    group.update(description=row['cells']['Name'].strip(),
+                 amount_cents=row['amount_minor'] if row['currency'] == 'CAD' else None)
+    return group
 
 
 def _evidence_role(row):
@@ -171,6 +188,10 @@ def interpret_group(stamp, rows, lifecycle_rows=None):
     if any(r['fee_minor'] != 0 or r['total_minor'] != r['amount_minor'] + r['fee_minor']
            for r in rows):
         return _unresolved(stamp, rows, 'PayPal fee or total arithmetic is unsupported.')
+
+    received = _received_personal_payment(stamp, rows)
+    if received:
+        return received
 
     roles = defaultdict(list)
     for row in rows:

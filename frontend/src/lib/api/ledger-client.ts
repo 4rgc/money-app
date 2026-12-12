@@ -204,7 +204,7 @@ export type PayPalProblem = {
   problem_kind?: PayPalProblemKind
   condition: "cad_value_unavailable" | "processing_problem"
 }
-const paypalProblemKinds = ["unsupported_lifecycle", "conflicting_relationships", "missing_cad_evidence", "unclassified"] as const
+const paypalProblemKinds = ["unsupported_lifecycle", "conflicting_relationships", "missing_cad_evidence", "personal_payment_received", "unclassified"] as const
 export type PayPalProblemKind = typeof paypalProblemKinds[number]
 export type PayPalGroupDetail = {
   id: string; revision: number; status: "resolved" | "unresolved"

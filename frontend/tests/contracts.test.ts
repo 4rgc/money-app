@@ -388,6 +388,16 @@ test("network loss after a write is uncertain and is never replayed", async () =
   assert.equal(calls, 1)
 })
 
+test("coverage timeline parses holes and close dates, and rejects reversed spans", async () => {
+  const { parseCoverageTimeline } = await import("../src/lib/api/ledger.ts")
+  const item = { account_id: 2, account: "Fictional card", closed_on: null, holes: [{ from: "2026-09-26", to: "2026-09-30" }],
+    ranges: [{ import_id: 1, from: "2026-09-15", to: "2026-09-25", inferred: true }] }
+  assert.deepEqual(parseCoverageTimeline([item]), [item])
+  assert.equal(parseCoverageTimeline([{ ...item, closed_on: "2026-10-31" }])[0].closed_on, "2026-10-31")
+  assert.throws(() => parseCoverageTimeline([{ ...item, holes: [{ from: "2026-09-30", to: "2026-09-26" }] }]))
+  assert.throws(() => parseCoverageTimeline([{ ...item, closed_on: "soon" }]))
+})
+
 test("covered ranges parse, and impossible or reversed ranges are contract errors", async () => {
   const { parseImportRanges, parseImportPreview, validCoveredRange } = await import("../src/lib/api/ledger.ts")
   const range = { import_id: 1, account_id: 2, account: "Fictional card", covered_from: "2026-09-01", covered_to: "2026-09-30", inferred: true, revision: 1 }

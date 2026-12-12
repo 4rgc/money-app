@@ -1,7 +1,7 @@
 """Revision-checked, receipted edits to declared coverage and account closure (ADR 0010)."""
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from money import accounts
 from money.accounts import AccountConflict
@@ -96,3 +96,38 @@ def close_account(db, account_id, closed_on, expected_revision, operation_id):
 def closures(db):
     return [dict(row) for row in db.execute('''SELECT c.account_id, a.name AS account, c.closed_on,
         c.revision FROM account_closures c JOIN accounts a ON a.id=c.account_id ORDER BY a.name''')]
+
+
+def _next_day(day):
+    return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+
+
+def timeline(db, today):
+    """Per account: declared ranges, close date and the holes between them and after the last one.
+
+    The tail runs to today, or to the close date when that comes first. Days before an account's
+    first range are not holes: nothing says the account existed then."""
+    closed = {row['account_id']: row['closed_on']
+              for row in db.execute('SELECT account_id, closed_on FROM account_closures')}
+    grouped = {}
+    for row in db.execute('''SELECT i.account_id, i.account, r.import_id, r.covered_from, r.covered_to,
+            r.inferred FROM import_ranges r JOIN imports i ON i.id=r.import_id
+            ORDER BY i.account, r.covered_from, r.covered_to, r.import_id'''):
+        grouped.setdefault((row['account_id'], row['account']), []).append(row)
+    result = []
+    for (account_id, name), rows in grouped.items():
+        end = min(today.isoformat(), closed.get(account_id, '9999-12-31'))
+        holes, reached = [], None
+        for row in rows:
+            if reached is not None and row['covered_from'] > reached:
+                holes.append({'from': reached,
+                              'to': (date.fromisoformat(row['covered_from']) - timedelta(days=1)).isoformat()})
+            after = _next_day(row['covered_to'])
+            reached = after if reached is None or after > reached else reached
+        if reached <= end:
+            holes.append({'from': reached, 'to': end})
+        result.append({'account_id': account_id, 'account': name, 'closed_on': closed.get(account_id),
+                       'ranges': [{'import_id': r['import_id'], 'from': r['covered_from'],
+                                   'to': r['covered_to'], 'inferred': bool(r['inferred'])} for r in rows],
+                       'holes': holes})
+    return result

@@ -36,7 +36,7 @@ Transaction list with original source rows. Seed: `control seed`. Reach: `contro
 
 ### #imports
 
-File, account and mapping setup, preview and commit. Seed: none; `control seed` exercises the same API. Reach: `control browse --path '#imports'`. Check: `control request GET /api/accounts`.
+File, account and mapping setup, preview and commit. Seed: none; `control seed` exercises the same API. Reach: `control browse --path '#imports'`. Check: `control request GET /api/accounts`. The timeline shows covered ranges, inferred marks, close dates and holes: `control request GET /api/coverage/timeline --contains holes`.
 
 ### #rules
 
@@ -48,7 +48,7 @@ Optional merchant-label evaluation over prepared samples, kept apart from the le
 
 ## API
 
-Workspace and imports: `/api/workspace`, `/api/accounts`, `/api/accounts/creation`, `/api/preview`, `/api/commit`, `/api/imports/status`, `/api/imports/ranges`, `/api/imports/range`, `/api/accounts/close`, `/api/accounts/closures`, `/api/coverage/receipt`, `/api/imports/source`, `/api/currency/source/preview`, `/api/currency/source`.
+Workspace and imports: `/api/workspace`, `/api/accounts`, `/api/accounts/creation`, `/api/preview`, `/api/commit`, `/api/imports/status`, `/api/imports/ranges`, `/api/imports/range`, `/api/accounts/close`, `/api/accounts/closures`, `/api/coverage/timeline`, `/api/coverage/receipt`, `/api/imports/source`, `/api/currency/source/preview`, `/api/currency/source`.
 
 Ledger and reports: `/api/transactions`, `/api/transactions/source`, `/api/update`, `/api/transfers`, `/api/report`, `/api/summary`, `/api/dashboard`, `/api/dashboard/transactions`.
 

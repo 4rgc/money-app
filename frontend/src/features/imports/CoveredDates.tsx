@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Alert } from "@/components/ui/alert"
 import { validCoveredRange, type ImportRange } from "../../lib/api/ledger.ts"
+import { CoverageTimeline } from "./CoverageTimeline"
 import type { ImportsSessionStore, ImportsState } from "./session-store.ts"
 
 function RangeRow({ range, store, busy }: { range: ImportRange; store: ImportsSessionStore; busy: boolean }) {
@@ -32,7 +33,8 @@ export function CoveredDates({ state, store }: { state: ImportsState; store: Imp
   const [accountId, setAccountId] = useState(0)
   const [stop, setStop] = useState("")
   const busy = state.coverageBusy
-  return <section aria-labelledby="covered-ranges" className="space-y-2">
+  return <><CoverageTimeline timeline={state.timeline} />
+  <section aria-labelledby="covered-ranges" className="space-y-2">
     <h2 id="covered-ranges" className="text-lg font-semibold">Covered dates</h2>
     {state.rangesState === "error" && <Alert variant="destructive">Covered dates could not be loaded. <Button variant="outline" onClick={() => void store.loadRanges()}>Retry</Button></Alert>}
     {state.rangesState === "ready" && !state.ranges.length && <p className="text-sm text-muted-foreground">No imports yet.</p>}
@@ -56,5 +58,5 @@ export function CoveredDates({ state, store }: { state: ImportsState; store: Imp
       {state.closures.length > 0 && <ul className="text-sm">{state.closures.map(item =>
         <li key={item.account_id}>{item.account} closed on {item.closed_on}</li>)}</ul>}
     </fieldset>
-  </section>
+  </section></>
 }

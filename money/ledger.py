@@ -423,6 +423,9 @@ class Ledger:
     def close_account(self, account_id, closed_on, expected_revision, operation_id):
         return coverage.close_account(self.db, account_id, closed_on, expected_revision, operation_id)
 
+    def coverage_timeline(self, today=None):
+        return coverage.timeline(self.db, today or date.today())
+
     def account_closures(self):
         return coverage.closures(self.db)
 

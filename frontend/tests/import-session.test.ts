@@ -21,6 +21,7 @@ function fixture() {
     createAccount: async () => ({ status: "uncertain" as const, message: "unknown" }),
     accountCreation: async () => ({ status: "failed" as const, message: "offline", retryable: true }),
     importRanges: async () => ({ status: "ok" as const, value: [] }),
+    coverageTimeline: async () => ({ status: "ok" as const, value: [] }),
     accountClosures: async () => ({ status: "ok" as const, value: [] }),
     editImportRange: async () => ({ status: "ok" as const, value: null }),
     closeAccount: async () => ({ status: "ok" as const, value: null }),
@@ -228,4 +229,12 @@ test("closing an account sends revision 0 first and shows the stored stop date a
   await store.closeAccount(1, "2026-10-31")
   assert.deepEqual(writes[0].slice(0, 3), [1, "2026-10-31", 0])
   assert.equal(store.getSnapshot().closures[0].closed_on, "2026-10-31")
+})
+
+test("timeline pieces interleave ranges and holes in date order and mark inferred ranges", async () => {
+  const { timelinePieces } = await import("../src/features/imports/timeline-pieces.ts")
+  const pieces = timelinePieces({ account_id: 1, account: "Fictional", closed_on: null,
+    holes: [{ from: "2026-09-26", to: "2026-09-30" }],
+    ranges: [{ import_id: 2, from: "2026-10-01", to: "2026-10-31", inferred: false }, { import_id: 1, from: "2026-09-15", to: "2026-09-25", inferred: true }] })
+  assert.deepEqual(pieces.map(p => p.kind), ["inferred", "hole", "covered"])
 })

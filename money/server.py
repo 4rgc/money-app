@@ -496,6 +496,10 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                     if parsed.query:
                         raise ValueError('Import ranges does not accept filters.')
                     return self.send(200, ledger.import_ranges())
+                if parsed.path == '/api/coverage/timeline':
+                    if parsed.query:
+                        raise ValueError('Coverage timeline does not accept filters.')
+                    return self.send(200, ledger.coverage_timeline())
                 if parsed.path == '/api/accounts/closures':
                     if parsed.query:
                         raise ValueError('Account closures do not accept filters.')

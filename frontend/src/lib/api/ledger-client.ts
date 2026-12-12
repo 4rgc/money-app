@@ -3,6 +3,7 @@ import {
   parseImportPreview,
   parseAccountClosures,
   parseImportRanges,
+  parseCoverageTimeline,
   parseCoverageWrite,
   validCoveredRange,
   type CoveredRange,
@@ -138,6 +139,7 @@ export function createLedgerClient({ get, post }: Requests) {
       })
     },
     importRanges: () => get("/api/imports/ranges", parseImportRanges),
+    coverageTimeline: () => get("/api/coverage/timeline", parseCoverageTimeline),
     accountClosures: () => get("/api/accounts/closures", parseAccountClosures),
     editImportRange: (import_id: number, covers: CoveredRange, expected_revision: number, operation_id: string) => {
       operationId(operation_id)

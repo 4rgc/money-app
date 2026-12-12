@@ -19,7 +19,7 @@ registerHooks({
   },
 })
 
-const { emptyFilters, filterError, filterTransactions, reviewValues, sameReview, transactionKey } =
+const { amountDisplay, emptyFilters, filterError, filterTransactions, reviewValues, sameReview, transactionKey } =
   await import("../src/features/transactions/model.ts")
 const { TransactionsSessionStore } = await import("../src/features/transactions/session-store.ts")
 type Api = NonNullable<ConstructorParameters<typeof TransactionsSessionStore>[0]>
@@ -408,4 +408,43 @@ test("same-name merchant reconciliation offers explicit identities, never automa
   assert.equal(store.getSnapshot().knowledgeWrite, null)
   assert.equal(store.form(original).merchantId, "102")
   assert.equal(creates, 1)
+})
+
+test("foreign-currency rows parse their original amount, currency, basis and rate date", () => {
+  const parsed = parseTransaction({
+    id: 5, import_id: 1, source_row: 2, account: "Fictional USD", date: "2026-11-24",
+    description: "Fictional USD purchase", amount_cents: -2800, kind: "expense",
+    category: "Uncategorized", irregular: false, group_name: "",
+    original_currency: "USD", original_amount_minor: -2000, cad_basis: "converted", cad_rate_date: "2026-11-24",
+  })
+  assert.equal(parsed.cad_basis, "converted")
+  assert.equal(parsed.original_amount_minor, -2000)
+  assert.equal(parseTransaction({ ...parsed, original_currency: null, original_amount_minor: null,
+    cad_basis: null, cad_rate_date: null }).cad_basis, null)
+  assert.throws(() => parseTransaction({ ...parsed, cad_basis: "guessed" }))
+})
+
+test("converted rows show the CAD amount as converted with the original amount and rate date", () => {
+  const shown = amountDisplay(row(1, { amount_cents: -2800, original_currency: "USD",
+    original_amount_minor: -2000, cad_basis: "converted", cad_rate_date: "2026-11-24" }))
+  assert.equal(shown.cad, "-$28.00")
+  assert.equal(shown.label, "converted")
+  assert.equal(shown.original, "-20.00 USD")
+  assert.equal(shown.rateDate, "2026-11-24")
+})
+
+test("a row with no rate shows its CAD value as unavailable, never zero", () => {
+  const shown = amountDisplay(row(2, { amount_cents: 0, original_currency: "USD",
+    original_amount_minor: -500, cad_basis: "unavailable", cad_rate_date: null }))
+  assert.equal(shown.cad, "Unavailable")
+  assert.equal(shown.label, "no rate")
+  assert.equal(shown.original, "-5.00 USD")
+  assert.equal(shown.rateDate, null)
+})
+
+test("ordinary CAD rows show only the CAD amount", () => {
+  const shown = amountDisplay(row(3))
+  assert.equal(shown.cad, "-$12.34")
+  assert.equal(shown.label, null)
+  assert.equal(shown.original, null)
 })

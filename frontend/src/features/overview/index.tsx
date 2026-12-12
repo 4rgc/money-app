@@ -33,7 +33,7 @@ export function OverviewScreen() {
   const coverage = report?.coverage
   const hasCoverageIssues = coverage && (coverage.unreviewed_count > 0 || coverage.omitted_count > 0 ||
     coverage.unknown_import_count > 0 || coverage.paypal_unresolved_count > 0 || coverage.paypal_overlap_count > 0 ||
-    coverage.planning_review_reasons.length > 0)
+    coverage.foreign_rate_unavailable_count > 0 || coverage.planning_review_reasons.length > 0)
   return <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-6 [&_button]:h-auto [&_button]:max-w-full [&_button]:min-h-11 [&_button]:whitespace-normal [&_input]:min-h-11">
     <section aria-label="Report filters" className="flex min-w-0 flex-wrap items-end gap-4">
       <Field className="max-w-56"><FieldLabel htmlFor="overview-month">Month</FieldLabel>
@@ -80,6 +80,7 @@ export function OverviewScreen() {
             {coverage.unknown_import_count > 0 && <li>Coverage is unknown for {coverage.unknown_import_count} older imports.</li>}
             {coverage.paypal_unresolved_count > 0 && <li>{coverage.paypal_unresolved_count} PayPal groups need processing review.</li>}
             {coverage.paypal_overlap_count > 0 && <li>{coverage.paypal_overlap_count} PayPal processing conflicts may include overlapping contributions.</li>}
+            {coverage.foreign_rate_unavailable_count > 0 && <li>{coverage.foreign_rate_unavailable_count} foreign-currency {coverage.foreign_rate_unavailable_count === 1 ? "row has" : "rows have"} no exchange rate yet, so the CAD value is unavailable and not counted in these totals.</li>}
             {coverage.planning_review_reasons.map(reason => <li key={reason}>{reason}</li>)}
           </ul>
           {(coverage.paypal_unresolved_count > 0 || coverage.paypal_overlap_count > 0) &&

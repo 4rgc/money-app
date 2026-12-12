@@ -31,6 +31,7 @@ export function parseCoverage(value: unknown) {
     unknown_import_count: nonnegative(item.unknown_import_count),
     paypal_unresolved_count: nonnegative(item.paypal_unresolved_count),
     paypal_overlap_count: nonnegative(item.paypal_overlap_count),
+    foreign_rate_unavailable_count: item.foreign_rate_unavailable_count === undefined ? 0 : nonnegative(item.foreign_rate_unavailable_count),
     planning_review_reasons: item.planning_review_reasons === undefined ? [] : array(item.planning_review_reasons, text) }
 }
 export function parseDashboard(value: unknown) {

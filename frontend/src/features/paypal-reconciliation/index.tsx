@@ -41,7 +41,7 @@ export function ReconciliationScreen() {
   const inventory = state.inventory, selected = inventory?.items.find(row => row.bank.id === state.selected), preview = state.preview
   return <div className={`${surface} space-y-6`} aria-label="Temporary PayPal reconciliation">
     <p className="max-w-3xl">Temporary cleanup for bank charges already categorized as expenses. Preview the corresponding PayPal purchase, preserve its known category and explicitly reconcile both records. Browsing changes nothing.</p>
-    <p className="max-w-3xl text-sm">Unsupported lifecycle or missing CAD evidence must first be reviewed through Notifications. This page cannot invent a purchase or force an ambiguous match. Linked allocations and recurring charges need separate resolution.</p>
+    <p className="max-w-3xl text-sm">Unsupported lifecycle or missing CAD evidence must first be reviewed through the inbox. This page cannot invent a purchase or force an ambiguous match. Linked allocations and recurring charges need separate resolution.</p>
     <Button variant="outline" className="min-h-11 h-auto whitespace-normal" disabled={busy || state.loading}
       onClick={() => void store.load()}>Reload reconciliation inventory</Button>
     {state.loading && <p role="status">Loading bank PayPal charges…</p>}

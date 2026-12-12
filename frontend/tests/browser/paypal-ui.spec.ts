@@ -194,64 +194,12 @@ async function seedUnresolvedProblems(
   return { account, count }
 }
 
-async function expectInsideVisualViewport(page: Page, element: import("@playwright/test").Locator) {
-  const bounds = await element.evaluate((node) => {
-    const rect = node.getBoundingClientRect()
-    const viewport = window.visualViewport
-    return {
-      left: rect.left,
-      right: rect.right,
-      top: rect.top,
-      bottom: rect.bottom,
-      visualLeft: viewport?.offsetLeft ?? 0,
-      visualTop: viewport?.offsetTop ?? 0,
-      visualRight: (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth),
-      visualBottom: (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight),
-    }
-  })
-  expect(bounds.left).toBeGreaterThanOrEqual(bounds.visualLeft - 1)
-  expect(bounds.right).toBeLessThanOrEqual(bounds.visualRight + 1)
-  expect(bounds.top).toBeGreaterThanOrEqual(bounds.visualTop - 1)
-  expect(bounds.bottom).toBeLessThanOrEqual(bounds.visualBottom + 1)
-}
-
-async function isInsideVisualViewport(page: Page, element: import("@playwright/test").Locator) {
-  const bounds = await element.evaluate((node) => {
-    const rect = node.getBoundingClientRect()
-    const viewport = window.visualViewport
-    const left = viewport?.offsetLeft ?? 0
-    const top = viewport?.offsetTop ?? 0
-    const right = left + (viewport?.width ?? window.innerWidth)
-    const bottom = top + (viewport?.height ?? window.innerHeight)
-    return rect.left >= left - 1 && rect.right <= right + 1 &&
-      rect.top >= top - 1 && rect.bottom <= bottom + 1
-  })
-  return bounds
-}
-
 async function expectTouchTarget(element: import("@playwright/test").Locator, label: string) {
   const box = await element.boundingBox()
   expect(Math.min(box?.width ?? 0, box?.height ?? 0), `${label} target size`).toBeGreaterThanOrEqual(44)
 }
 
-async function notificationScrollRegion(panel: import("@playwright/test").Locator, list: import("@playwright/test").Locator) {
-  const handle = await list.evaluateHandle((node) => {
-    const panelElement = node.closest('section[aria-label="PayPal processing problems"]')
-    let current: HTMLElement | null = node as HTMLElement
-    while (current && current !== panelElement) {
-      const overflow = getComputedStyle(current).overflowY
-      if (overflow === "auto" || overflow === "scroll") return current
-      current = current.parentElement
-    }
-    return null
-  })
-  const element = handle.asElement()
-  expect(element, "The notifications collection needs a native scroll container").not.toBeNull()
-  if (!element) throw new Error("The notifications collection has no scroll container.")
-  return element
-}
-
-test("guided PayPal import is atomic, keyboard operable, responsive, and keeps ordinary review or pending funding out of Notifications", async ({ shell }, info) => {
+test("guided PayPal import is atomic, keyboard operable, responsive, and keeps ordinary review or pending funding out of the unreadable-activity questions", async ({ shell }, info) => {
   const { page, api, productionUrl } = shell
   const accountName = "Fictional UI PayPal workspace"
   const rows = cadPurchase("Fictional Cedar Books", "18.40", "FICTIONAL-UI-PURCHASE-1001")
@@ -347,9 +295,9 @@ test("guided PayPal import is atomic, keyboard operable, responsive, and keeps o
   await page.getByRole("button", { name: "Run local categorization", exact: true }).click()
   await expect(page.getByRole("group", { name: "Review queue", exact: true }))
     .toContainText("Fictional Cedar Books", { timeout: 20_000 })
-  await page.getByRole("button", { name: /^Notifications/ }).click()
-  const problems = page.getByRole("region", { name: "PayPal processing problems", exact: true })
-  await expect(problems).toContainText("No unresolved PayPal processing problems.")
+  await page.goto(`${productionUrl}/#inbox`)
+  await expect(page.getByRole("status").filter({ hasText: /open\.$/ })).toBeVisible()
+  await expect(page.getByRole("article", { name: "We couldn't read this PayPal activity" })).toHaveCount(0)
 })
 
 test("lost PayPal commit reply is resolved by exact import status without replaying the commit", async ({ shell }) => {
@@ -401,7 +349,7 @@ test("lost PayPal commit reply is resolved by exact import status without replay
   )).toHaveLength(1)
 })
 
-test("PayPal problem inspection is read-only across restart and clears only after a later export resolves its missing conversion evidence", async ({ shell }, info) => {
+test("PayPal problem inspection is read-only across restart and clears only after a later export resolves its missing conversion evidence", async ({ shell }) => {
   const { page, api, productionUrl, restartBackend } = shell
   const accountName = "Fictional PayPal evidence recovery workspace"
   const initialRows: PayPalCsvRow[] = [{
@@ -434,48 +382,9 @@ test("PayPal problem inspection is read-only across restart and clears only afte
     if (request.method() === "POST") writes.push(request.url())
   })
 
-  const openNotifications = async () => {
-    await page.getByRole("button", { name: /^Notifications/ }).click()
-    return page.getByRole("region", { name: "PayPal processing problems", exact: true })
-  }
-  let panel = await openNotifications()
-  await expect(panel).toContainText(problem.summary)
-  const refresh = panel.getByRole("button", { name: "Refresh", exact: true })
-  const inspect = panel.getByRole("link", { name: "Inspect retained group", exact: true })
-  await expect(inspect).toBeVisible()
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await page.emulateMedia({ colorScheme })
-    await expectInsideVisualViewport(page, panel)
-    await refresh.scrollIntoViewIfNeeded()
-    await expectInsideVisualViewport(page, refresh)
-    await inspect.scrollIntoViewIfNeeded()
-    await expectInsideVisualViewport(page, inspect)
-    await page.screenshot({ path: info.outputPath(`fictional-paypal-notifications-1440x900-${colorScheme}.png`) })
-    await page.setViewportSize({ width: 320, height: 800 })
-    await page.emulateMedia({ colorScheme })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    await expectInsideVisualViewport(page, panel)
-    await refresh.scrollIntoViewIfNeeded()
-    await expectInsideVisualViewport(page, refresh)
-    await inspect.scrollIntoViewIfNeeded()
-    await expectInsideVisualViewport(page, inspect)
-    await page.screenshot({ path: info.outputPath(`fictional-paypal-notifications-320x800-${colorScheme}.png`) })
-    await page.setViewportSize({ width: 768, height: 900 })
-    await page.evaluate(() => { document.documentElement.style.zoom = "2" })
-    await page.emulateMedia({ colorScheme })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    await expectInsideVisualViewport(page, panel)
-    await refresh.scrollIntoViewIfNeeded()
-    await expectInsideVisualViewport(page, refresh)
-    await inspect.scrollIntoViewIfNeeded()
-    await expectInsideVisualViewport(page, inspect)
-    await page.screenshot({ path: info.outputPath(`fictional-paypal-notifications-768x900-200-percent-${colorScheme}.png`) })
-    await page.evaluate(() => { document.documentElement.style.zoom = "1" })
-  }
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.emulateMedia({ colorScheme: "light" })
-  await panel.getByRole("link", { name: "Inspect retained group", exact: true }).click()
+  await page.goto(`${productionUrl}/#inbox`)
+  await expect(page.getByRole("article", { name: "We couldn't read this PayPal activity" })).toHaveCount(1)
+  await page.goto(`${productionUrl}/#review?paypal-group=${encodeURIComponent(problem.id)}`)
   await expect(page.getByRole("heading", { name: "Retained PayPal group", exact: true })).toBeVisible()
   await expect(page.getByRole("region", { name: "Retained PayPal source rows", exact: true }))
     .toContainText("FICTIONAL-UI-RECOVER-3001")
@@ -519,10 +428,11 @@ test("PayPal problem inspection is read-only across restart and clears only afte
   await page.getByRole("button", { name: "Continue", exact: true }).click()
   await page.getByRole("button", { name: "Import all groups atomically", exact: true }).click()
   await expect(page.getByRole("status").filter({ hasText: /PayPal import finalized/ })).toBeVisible()
-  const statusReadsBeforeNotification = writes.length
-  panel = await openNotifications()
-  await expect(panel).toContainText("No unresolved PayPal processing problems.")
-  expect(writes).toHaveLength(statusReadsBeforeNotification)
+  const writesBeforeInbox = writes.length
+  await page.goto(`${productionUrl}/#inbox`)
+  await expect(page.getByRole("article", { name: "What category is Fictional Harbor Supply?" })).toBeVisible()
+  await expect(page.getByRole("article", { name: "We couldn't read this PayPal activity" })).toHaveCount(0)
+  expect(writes).toHaveLength(writesBeforeInbox)
 
   const resolved = await (await api.get(
     `${productionUrl}/api/paypal/groups?id=${encodeURIComponent(problem.id)}`,
@@ -539,114 +449,13 @@ test("PayPal problem inspection is read-only across restart and clears only afte
   expect(new Set(resolved.rows.map((row) => row.import_id)).size).toBe(2)
 })
 
-test("50 PayPal problems stay in a bounded keyboard-scrollable pop-out within the visual viewport", async ({ shell }, info) => {
+test("50 unreadable PayPal groups become 50 inbox questions that stay inside a phone viewport", async ({ shell }) => {
   const { page, api, productionUrl } = shell
   const { count } = await seedUnresolvedProblems(api, productionUrl, 50)
-  await page.goto(`${productionUrl}/#overview`)
-  const trigger = page.getByRole("button", { name: /^Notifications/ })
-  await trigger.click()
-  const panel = page.getByRole("region", { name: "PayPal processing problems", exact: true })
-  await expect(trigger).toHaveAccessibleName(`Notifications (${count})`)
-  const list = panel.getByRole("list")
-  await expect(list.getByRole("listitem")).toHaveCount(count)
-  const region = await notificationScrollRegion(panel, list)
-  const refresh = panel.getByRole("button", { name: "Refresh", exact: true })
-  const firstInspect = panel.getByRole("link", { name: "Inspect retained group", exact: true }).first()
-  const footer = panel.getByText("Opening a problem is read-only. It remains listed until its underlying processing state resolves.")
-  const regionInfo = await region.evaluate((element) => {
-    const node = element as HTMLElement
-    return {
-      role: node.getAttribute("role"),
-      label: node.getAttribute("aria-label"),
-      tabIndex: node.tabIndex,
-      overflowY: getComputedStyle(node).overflowY,
-      clientHeight: node.clientHeight,
-      scrollHeight: node.scrollHeight,
-    }
-  })
-  expect(regionInfo).toMatchObject({ role: "region", overflowY: "auto" })
-  expect(regionInfo.label).toBeTruthy()
-  expect(regionInfo.tabIndex).toBeGreaterThanOrEqual(0)
-  expect(regionInfo.scrollHeight).toBeGreaterThan(regionInfo.clientHeight)
-  const footerHandle = await footer.elementHandle()
-  expect(footerHandle).not.toBeNull()
-  if (!footerHandle) throw new Error("The notification read-only notice is missing.")
-  expect(await region.evaluate((element, notice) => element.contains(notice), footerHandle)).toBe(false)
-
-  await page.setViewportSize({ width: 1440, height: 1600 })
-  await page.emulateMedia({ colorScheme: "light" })
-  await expectInsideVisualViewport(page, panel)
-  await expectInsideVisualViewport(page, footer)
-  const largeRegionBox = await region.boundingBox()
-
-  await trigger.focus()
-  await page.keyboard.press("Tab")
-  await expect(refresh).toBeFocused()
-  expect(await refresh.evaluate((element) => element.matches(":focus-visible"))).toBe(true)
-  expect(await refresh.evaluate((element) => {
-    const style = getComputedStyle(element)
-    return style.outlineStyle !== "none" || style.boxShadow !== "none"
-  })).toBe(true)
-  await refresh.scrollIntoViewIfNeeded()
-  await expectInsideVisualViewport(page, refresh)
-  await page.keyboard.press("Tab")
-  expect(await region.evaluate((element) => element === document.activeElement)).toBe(true)
-  expect(await region.evaluate((element) => element.matches(":focus-visible"))).toBe(true)
-  await page.keyboard.press("End")
-  const scrollPosition = await region.evaluate((element) => {
-    const node = element as HTMLElement
-    return { top: node.scrollTop, max: node.scrollHeight - node.clientHeight }
-  })
-  const lastItem = list.getByRole("listitem").last()
-  const lastItemHandle = await lastItem.elementHandle()
-  expect(lastItemHandle).not.toBeNull()
-  if (!lastItemHandle) throw new Error("The last problem row is missing.")
-  const lastItemInsideRegion = await region.evaluate((element, item) => {
-    const regionRect = element.getBoundingClientRect()
-    const itemRect = item.getBoundingClientRect()
-    return itemRect.top >= regionRect.top - 1 && itemRect.bottom <= regionRect.bottom + 1
-  }, lastItemHandle)
-  const keyboardEndReachedLastItem =
-    scrollPosition.top >= scrollPosition.max - 1 && lastItemInsideRegion
-  await page.keyboard.press("Tab")
-  await expect(firstInspect).toBeFocused()
-  await firstInspect.scrollIntoViewIfNeeded()
-  await expectInsideVisualViewport(page, firstInspect)
-
-  const matrixBounds: boolean[] = []
-  for (const colorScheme of ["light", "dark"] as const) {
-    const matrix: Array<{ width: number; height: number; zoom: 1 | 2 }> = [
-      { width: 1440, height: 1600, zoom: 1 },
-      { width: 320, height: 800, zoom: 1 },
-      { width: 768, height: 900, zoom: 2 },
-    ]
-    for (const { width, height, zoom } of matrix) {
-      await page.setViewportSize({ width, height })
-      await page.emulateMedia({ colorScheme })
-      await page.evaluate((scale) => { document.documentElement.style.zoom = String(scale) }, zoom)
-      await page.evaluate(() => new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-      if (width <= 768) {
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-      }
-      matrixBounds.push(await isInsideVisualViewport(page, panel))
-      await region.evaluate((element) => { (element as HTMLElement).scrollTop = 0 })
-      await refresh.scrollIntoViewIfNeeded()
-      matrixBounds.push(await isInsideVisualViewport(page, refresh))
-      await firstInspect.scrollIntoViewIfNeeded()
-      matrixBounds.push(await isInsideVisualViewport(page, firstInspect))
-      matrixBounds.push(await isInsideVisualViewport(page, footer))
-      if (width === 320 && zoom === 1) {
-        await expectTouchTarget(refresh, "Notifications refresh")
-        await expectTouchTarget(firstInspect, "Inspect retained group")
-      }
-      await page.screenshot({
-        path: info.outputPath(`fictional-paypal-notifications-50-${width}x${height}-${zoom * 100}-percent-${colorScheme}.png`),
-      })
-      await page.evaluate(() => { document.documentElement.style.zoom = "1" })
-    }
-  }
-  expect(matrixBounds.every(Boolean), "Pop-out, controls, and footer should remain inside the visual viewport").toBe(true)
-  expect(keyboardEndReachedLastItem, "End should scroll the focused notifications region to its last problem").toBe(true)
-  expect(largeRegionBox?.height).toBeGreaterThan(512)
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto(`${productionUrl}/#inbox`)
+  await expect(page.getByRole("status").filter({ hasText: `${count} questions open.` })).toBeVisible()
+  await expect(page.getByRole("article")).toHaveCount(count)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await expectTouchTarget(page.getByRole("button", { name: "Later" }).first(), "Later")
 })

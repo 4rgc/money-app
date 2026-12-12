@@ -83,7 +83,7 @@ export function OverviewScreen() {
             {coverage.planning_review_reasons.map(reason => <li key={reason}>{reason}</li>)}
           </ul>
           {(coverage.paypal_unresolved_count > 0 || coverage.paypal_overlap_count > 0) &&
-            <Button variant="outline" onClick={() => window.dispatchEvent(new Event("open-paypal-notifications"))}>Open PayPal notifications</Button>}
+            <a href="#inbox" className="inline-flex min-h-11 items-center rounded-sm underline underline-offset-4">Open the inbox</a>}
           <a href="#transaction-review" className="inline-flex min-h-11 items-center rounded-sm underline underline-offset-4">Review unreviewed transactions</a>
       </AlertDescription></Alert> : !coverage.calendar_coverage_verified && <p role="note" className="text-sm text-muted-foreground">Calendar coverage is unverified; imported observations do not prove a complete month.</p>}
       <MonthlyTrend report={report} category={state.category} onCategory={store.setCategory} disabled={stale}

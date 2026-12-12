@@ -35,6 +35,12 @@ export function Navigation({ route }: NavigationProps) {
   const { isMobile, setOpenMobile } = useSidebar()
   const { count } = useInbox()
   useEffect(() => { if (route !== "inbox") void refreshInbox() }, [route])
+  useEffect(() => {
+    const recount = () => void refreshInbox()
+    const events = ["focus", "paypal-import-finalized", "ledger-transactions-updated"]
+    for (const name of events) window.addEventListener(name, recount)
+    return () => { for (const name of events) window.removeEventListener(name, recount) }
+  }, [])
   const closeMobileNavigation = () => {
     if (isMobile) setOpenMobile(false)
   }

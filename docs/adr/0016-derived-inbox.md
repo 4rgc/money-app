@@ -17,4 +17,4 @@ Recomputing over a full ledger is too slow for interactive use. Then cache the d
 
 ## Source
 
-[One-inbox decisions C7, P3, T2, S8, S15 and S21](../poc-one-inbox/decisions.md), checked in the [POC play-through](../poc-one-inbox/play-through.md).
+[One-inbox decisions C7, P3, T2, S8, S15 and S21](../poc-one-inbox/decisions.md), checked in the [POC play-through](../poc-one-inbox/play-through.md). Decided in [#30](https://github.com/4rgc/money-app/issues/30) of the [one-inbox map](https://github.com/4rgc/money-app/issues/19).

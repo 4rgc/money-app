@@ -24,4 +24,4 @@ Projection and the stored tables drift despite the projection check, or an answe
 
 ## Source
 
-Arena on the write path, decided on the owner's behalf (2026-12-11): base from candidate 3 (journal plus projection with baselines), with the single refresh and the funding-match protection gap from candidate 2, and suspension of no-longer-fitting answers from candidate 1. Decisions S23 to S26 in [the one-inbox decisions](../poc-one-inbox/decisions.md).
+Arena on the write path, decided on the owner's behalf (2026-12-11): base from candidate 3 (journal plus projection with baselines), with the single refresh and the funding-match protection gap from candidate 2, and suspension of no-longer-fitting answers from candidate 1. Decisions S23 to S26 in [the one-inbox decisions](../poc-one-inbox/decisions.md). Resolves [#36](https://github.com/4rgc/money-app/issues/36), [#37](https://github.com/4rgc/money-app/issues/37) and [#38](https://github.com/4rgc/money-app/issues/38).

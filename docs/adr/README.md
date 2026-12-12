@@ -26,3 +26,4 @@ Format: `NNNN-short-title.md` with `Status`, `Date`, `Decision`, `Why`, `Revisit
 | [0018](0018-foreign-charge-tolerance.md) | Foreign charges match within a tolerance after coverage; FX rules are never learned |
 | [0019](0019-separate-sample-instance.md) | Sample and fictional data run in a separate instance |
 | [0020](0020-answer-journal.md) | Owner answers are journalled and projected into the existing decision tables |
+| [0021](0021-agent-approvals-check.md) | Agent approvals are a check from `main`; owner-only paths need the owner as code owner |

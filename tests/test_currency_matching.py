@@ -371,6 +371,52 @@ class CurrencyMatchingTests(unittest.TestCase):
         self.assertEqual(tuple(native), (-1360, 'matched_charge'))
         self.assertIn(charge, legacy_cad_exclusions(self.db))
 
+    def test_changed_native_purchase_key_keeps_its_match_evidence_and_transaction(self):
+        from money import paypal
+        key = self.purchase()
+        charge = self.cad('2017-01-04', 1360)
+        self.ledger.automatic_currency_matching = True
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            run_automatic(self.db)
+        match = self.matches()[0]
+        native = dict(self.db.execute('SELECT * FROM paypal_native_events WHERE group_id=? AND event_key=?',
+                                      key).fetchone())
+        evidence = [tuple(r) for r in self.db.execute(
+            'SELECT source_id FROM paypal_native_event_evidence WHERE group_id=? AND event_key=?', key)]
+        self.assertTrue(evidence)
+        original = paypal.interpret_group
+        def renamed(stamp, members, lifecycle_rows=None):
+            result = original(stamp, members, lifecycle_rows)
+            events = [dict(e, description=e.get('description', '') + ' renamed')
+                      if e['kind'] == 'purchase' else e for e in result['events']]
+            return dict(result, events=events)
+        service = PayPalReprocessing(self.ledger, WORKSPACE)
+        with patch.object(paypal, 'interpret_group', side_effect=renamed), \
+                patch.object(paypal, 'INTERPRETATION_VERSION', 'fictional-next-policy'):
+            preview = service.preview([key[0]])
+            service.apply(group_ids=[key[0]], interpretation_version=preview['interpretation_version'],
+                          preview_token=preview['preview_token'], operation_id='a' * 32, confirm=True)
+        rows = [dict(r) for r in self.db.execute(
+            "SELECT * FROM paypal_native_events WHERE group_id=? AND kind='purchase'", (key[0],))]
+        self.assertEqual(len(rows), 1)
+        new_key = rows[0]['event_key']
+        self.assertNotEqual(new_key, key[1])
+        self.assertEqual((rows[0]['cad_amount_cents'], rows[0]['cad_authority'],
+                          rows[0]['cad_transaction_id']),
+                         (native['cad_amount_cents'], native['cad_authority'], native['cad_transaction_id']))
+        self.assertEqual([tuple(r) for r in self.db.execute(
+            'SELECT source_id FROM paypal_native_event_evidence WHERE group_id=? AND event_key=?',
+            (key[0], new_key))], evidence)
+        matches = self.matches()
+        self.assertEqual(len(matches), 1)
+        self.assertEqual((matches[0]['purchase_event_key'], matches[0]['incoming_event_key'],
+                          matches[0]['outgoing_source_id']),
+                         (new_key, match['incoming_event_key'], match['outgoing_source_id']))
+        self.assertIn(charge, legacy_cad_exclusions(self.db))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM transactions WHERE id=?',
+                                         (native['cad_transaction_id'],)).fetchone()[0], 1)
+
     def test_reevaluation_does_not_match_a_charge_with_a_protected_linked_decision(self):
         key = self.purchase()
         charge = self.cad('2017-01-04', 1360)

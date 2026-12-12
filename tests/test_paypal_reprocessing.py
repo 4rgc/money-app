@@ -208,6 +208,61 @@ class PayPalReprocessingTests(unittest.TestCase):
             [{'expense_transaction_id': original['id'], 'amount_cents': 1317}])
         self.assertEqual(Planning(self.ledger).operation('f' * 32)['receipt'], allocation['receipt'])
 
+    def test_changed_purchase_description_rebinds_to_the_existing_transaction(self):
+        rows = [pp_row('Express Checkout Payment', 'Completed', 'CAD', '-13.17',
+                       name='Fictional Hazel goods', transaction_id='fictional-hazel-sale')]
+        preview = self.ledger.preview(paypal_csv(rows), account_id=self.account['id'],
+            mapping={'adapter': 'paypal', 'date_format': '%m/%d/%Y'})
+        self.ledger.commit(preview['token'], [0])
+        group = preview['groups'][0]['id']
+        before = self.ledger.transactions()
+        self.assertEqual(len(before), 1)
+        old_key = self.ledger.db.execute(
+            "SELECT event_key FROM paypal_events WHERE group_id=? AND kind='purchase'",
+            (group,)).fetchone()[0]
+        original = paypal.interpret_group
+        def renamed(stamp, members, lifecycle_rows=None):
+            result = original(stamp, members, lifecycle_rows)
+            events = [dict(e, description='Fictional Hazel goods renamed')
+                      if e['kind'] == 'purchase' else e for e in result['events']]
+            return dict(result, events=events)
+        with patch.object(paypal, 'interpret_group', side_effect=renamed), \
+                patch.object(paypal, 'INTERPRETATION_VERSION', 'fictional-next-policy'):
+            self.apply(self.service.preview([group]))
+        after = self.ledger.transactions()
+        self.assertEqual([(t['id'], t['amount_cents']) for t in after],
+                         [(t['id'], t['amount_cents']) for t in before])
+        events = self.ledger.db.execute(
+            "SELECT event_key,transaction_id,description FROM paypal_events WHERE group_id=? AND kind='purchase'",
+            (group,)).fetchall()
+        self.assertEqual(len(events), 1)
+        self.assertNotEqual(events[0]['event_key'], old_key)
+        self.assertEqual(events[0]['transaction_id'], before[0]['id'])
+        self.assertEqual(events[0]['description'], 'Fictional Hazel goods renamed')
+
+    def test_changed_purchase_is_not_rebound_when_two_earlier_purchases_share_its_amount(self):
+        rows = [pp_row('Express Checkout Payment', 'Completed', 'CAD', '-13.17',
+                       name='Fictional Hazel goods', transaction_id='fictional-hazel-sale')]
+        preview = self.ledger.preview(paypal_csv(rows), account_id=self.account['id'],
+            mapping={'adapter': 'paypal', 'date_format': '%m/%d/%Y'})
+        self.ledger.commit(preview['token'], [0])
+        group = preview['groups'][0]['id']
+        row = dict(self.ledger.db.execute(
+            "SELECT * FROM paypal_events WHERE group_id=? AND kind='purchase'", (group,)).fetchone())
+        self.ledger.db.execute('''INSERT INTO paypal_events
+            (group_id,event_key,kind,amount_cents,description,date,transaction_id,settlement_eligible)
+            VALUES(?,?,?,?,?,?,NULL,0)''',
+            (group, 'f' * 64, 'purchase', row['amount_cents'], 'Fictional earlier twin', row['date']))
+        self.ledger.db.commit()
+        event = {'kind': 'purchase', 'amount_cents': row['amount_cents'],
+                 'description': 'Fictional Hazel goods renamed', 'date': row['date']}
+        self.ledger.db.execute('BEGIN IMMEDIATE')
+        self.assertIsNone(self.ledger._rebind_purchase_key(group, 'e' * 64, event, [event]))
+        self.ledger.db.rollback()
+        keys = {r[0] for r in self.ledger.db.execute(
+            "SELECT event_key FROM paypal_events WHERE group_id=? AND kind='purchase'", (group,))}
+        self.assertEqual(keys, {row['event_key'], 'f' * 64})
+
     def test_concurrent_allocation_change_conflicts_instead_of_reprocessing_a_stale_linked_baseline(self):
         group, incoming, original, _ = self.linked_legacy_refund()
         preview = self.service.preview([group])

@@ -78,6 +78,15 @@ class TransferRefreshTests(unittest.TestCase):
         c = self.add('Credit', 900, date='2026-02-02')
         self.assertEqual(self.pairs(), [(a, c)])
 
+    def test_a_rejection_without_a_partner_is_ignored(self):
+        self.add('Chequing', -900)
+        with self.ledger.db:
+            self.ledger.db.execute("INSERT INTO planning_receipts(operation_id,kind,payload_hash,result)"
+                                   " VALUES('op-9','answer','h','{}')")
+            self.ledger.db.execute("INSERT INTO answer_journal(kind,subject,value,operation_id)"
+                                   " VALUES('reject_match','transaction:1','{}','op-9')")
+        self.assertEqual(answer_journal.rejected_pairs(self.ledger.db), set())
+
     def test_undoing_the_rejection_lets_the_pair_return(self):
         a = self.add('Chequing', -900)
         b = self.add('Savings', 900)

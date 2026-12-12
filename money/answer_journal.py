@@ -83,5 +83,7 @@ def rejected_pairs(db):
     for row in db.execute("""SELECT a.subject,a.value FROM answer_journal a
         WHERE a.kind='reject_match' AND a.undoes_id IS NULL
           AND NOT EXISTS (SELECT 1 FROM answer_journal u WHERE u.undoes_id=a.id)"""):
-        pairs.add(frozenset((row[0], json.loads(row[1])['other'])))
+        other = json.loads(row[1]).get('other') if isinstance(json.loads(row[1]), dict) else None
+        if other:
+            pairs.add(frozenset((row[0], other)))
     return pairs

@@ -105,3 +105,13 @@ class InboxHTTPTests(HTTPFixture):
         self.relabel_group('conflicting_relationships',
                            'PayPal funding relationships conflict under the nearest-date policy.')
         self.assertEqual(self.inbox()['count'], 0)
+
+    def test_a_group_whose_retained_rows_cannot_be_read_still_asks_once(self):
+        import sqlite3
+        self.seed_unreadable()
+        db = sqlite3.connect(self.path)
+        db.execute("UPDATE imports SET source='not a statement'")
+        db.commit()
+        db.close()
+        question = self.inbox()['questions'][0]
+        self.assertEqual((question['rows'], question['settles_count']), ([], 2))

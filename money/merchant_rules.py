@@ -97,8 +97,20 @@ def save_rule(db, *, scope, value, category='', merchant=None, account='', insti
     return {'saved': True, 'scope': scope, 'category': category, 'always_review': always_review}
 
 
-def resolve(db, description, *, account='', institution='', merchant=None):
-    """Return a conservative saved outcome, or None when no unambiguous rule applies."""
+def resolve(db, description, *, account='', institution='', merchant=None, details=''):
+    """Return a conservative saved outcome, or None when no unambiguous rule applies.
+
+    A row's details are searched like its description: the description decides first,
+    and the details only when the description matches no rule."""
+    outcome = _resolve_text(db, description, account=account, institution=institution,
+                            merchant=merchant)
+    if outcome is None and details and details.strip():
+        return _resolve_text(db, details, account=account, institution=institution,
+                             merchant=merchant)
+    return outcome
+
+
+def _resolve_text(db, description, *, account='', institution='', merchant=None):
     key = primary_description(description)
     exact = db.execute('''SELECT * FROM exact_description_mappings
       WHERE normalized_description=? AND normalization_version=? AND account_scope IN ('',?)

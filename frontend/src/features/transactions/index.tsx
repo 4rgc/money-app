@@ -104,6 +104,7 @@ export function TransactionsScreen() {
                     aria-pressed={state.selected === row.id} onClick={() => store.select(row.id)}>
                     <span className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{row.description}</span>
                   </button>
+                  {row.details && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{row.details}</p>}
                   {row.merchant_name && <p className="break-words text-muted-foreground [overflow-wrap:anywhere]">{row.merchant_name}</p>}
                   {state.drafts[transactionKey(row.id)] && <Badge variant="outline">Draft retained</Badge>}
                   {state.writes[transactionKey(row.id)] && <Badge variant="outline">{state.writes[transactionKey(row.id)].status}</Badge>}

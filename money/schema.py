@@ -2,7 +2,7 @@
 import sqlite3
 
 
-CURRENT_SCHEMA_VERSION = 15
+CURRENT_SCHEMA_VERSION = 16
 
 
 _FOUNDATION_TABLES = (
@@ -462,6 +462,12 @@ def _migrate_paypal_transfer_type(db):
                'RENAME TO confirmed_transaction_type_rules')
 
 
+def _migrate_details(db):
+    """Add the optional per-row details text; stored rows start empty and raw source is untouched."""
+    if 'details' not in {row[1] for row in db.execute('PRAGMA table_info(transactions)')}:
+        db.execute("ALTER TABLE transactions ADD COLUMN details TEXT NOT NULL DEFAULT ''")
+
+
 def _validate_foreign_keys(db):
     violations = db.execute('PRAGMA foreign_key_check').fetchall()
     if violations:
@@ -563,6 +569,10 @@ def migrate(db):
         from money.currency_storage import migrate_holidays
         _apply(db, (), 15, migrate_holidays)
         version = 15
+
+    if version == 15:
+        _apply(db, (), 16, _migrate_details)
+        version = 16
 
     if version != CURRENT_SCHEMA_VERSION:
         raise sqlite3.DatabaseError('Database schema migration did not reach the current version.')

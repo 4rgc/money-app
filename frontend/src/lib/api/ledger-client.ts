@@ -317,6 +317,7 @@ function validateImportMapping(mapping: Record<string, unknown>): void {
     "date",
     "description",
     "amount",
+    "details",
     "date_format",
     "expense_positive",
     "institution",
@@ -332,6 +333,7 @@ function validateImportMapping(mapping: Record<string, unknown>): void {
     "date",
     "description",
     "amount",
+    "details",
     "date_format",
     "institution",
   ]) {

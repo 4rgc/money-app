@@ -9,7 +9,18 @@ _KINDS = ('expense', 'income', 'transfer', 'paypal_transfer', 'investment', 'con
 
 
 def confirmed_type(db, description, account, institution, source_type='', amount_cents=0,
-                  country='', account_type='regular'):
+                  country='', account_type='regular', details=''):
+    """The saved type rule for a row; the details are searched when the description has none."""
+    found = _confirmed_type_for_text(db, description, account, institution, source_type,
+                                     amount_cents, country, account_type)
+    if found is None and details and details.strip():
+        found = _confirmed_type_for_text(db, details, account, institution, source_type,
+                                         amount_cents, country, account_type)
+    return found
+
+
+def _confirmed_type_for_text(db, description, account, institution, source_type, amount_cents,
+                             country, account_type):
     country = country if country in ('CA', 'JP') else ''
     veto = merchant_rules.resolve(db, description, account=account, institution=institution)
     if veto and veto.get('status') == 'review':

@@ -231,10 +231,18 @@ class Ledger:
         if destination.get('account_type') == 'paypal' and mapping.get('adapter') != 'paypal':
             raise ValueError('Dedicated PayPal accounts require the PayPal adapter.')
         if mapping.get('adapter') == 'paypal':
+            if 'details' in mapping:
+                raise ValueError('The PayPal adapter has no details column.')
             return self._preview_paypal(source, destination, mapping)
         m = {'date': 'Date', 'description': 'Description', 'amount': 'Amount',
              'date_format': '%Y-%m-%d', 'expense_positive': False,
              'institution': '', **mapping}
+        if m.get('details') == '':
+            del m['details']
+        details_column = m.get('details')
+        if details_column is not None and (not isinstance(details_column, str)
+                or not details_column or details_column in (m['date'], m['description'], m['amount'])):
+            raise ValueError('Map details to its own column, different from date, description and amount.')
         if type(m['expense_positive']) is not bool or any(not isinstance(m[k], str) for k in ('date', 'description', 'amount')):
             raise ValueError('Invalid column mapping or sign convention.')
         if not isinstance(m['institution'], str) or len(m['institution']) > 100:
@@ -246,6 +254,8 @@ class Ledger:
             if not isinstance(m['currency'], str) or m['currency'] not in _CURRENCIES:
                 raise ValueError('Select a supported explicit currency.')
             if m['currency'] != 'CAD':
+                if details_column:
+                    raise ValueError('A details column is not supported for foreign-currency imports yet.')
                 from money.native_imports import preview_native
                 return preview_native(self, source, destination, m)
         # Keep the source intact while accepting a UTF-8 BOM and all CSV newline conventions.
@@ -253,7 +263,7 @@ class Ledger:
         required = {m['date'], m['description'], m['amount']}
         if len(required) != 3:
             raise ValueError('Map date, description and amount to different columns.')
-        fields, records = read_statement(source_text, required)
+        fields, records = read_statement(source_text, required | ({details_column} if details_column else set()))
         revision = self.account_revision(account)
         rows = self._parse_statement_rows(fields, records, m, account)
         if not rows:
@@ -270,7 +280,7 @@ class Ledger:
         self.previews[token] = dict(rows=rows, source=source, account=account, mapping=m,
                                     account_id=destination['id'], digest=digest,
                                     revision=revision, created=time.monotonic())
-        visible_keys=('source_row','account','date','description','amount_cents','possible_duplicate')
+        visible_keys=('source_row','account','date','description','details','amount_cents','possible_duplicate')
         return dict(token=token, rows=[{k:row[k] for k in visible_keys} for row in rows],
                     already_imported=replay)
 
@@ -301,8 +311,11 @@ class Ledger:
             if not desc or len(desc) > 2000:
                 raise ValueError(f'Row {source_row}: description is empty or too long.')
             merchant_context = merchant_matching.ledger_context(raw)
+            details = raw[m['details']].strip() if m.get('details') else ''
+            if len(details) > 2000:
+                raise ValueError(f'Row {source_row}: details are too long.')
             rows.append({'source_row': source_row, 'account': account, 'date': date,
-                          'description': desc, 'amount_cents': cents,
+                          'description': desc, 'details': details, 'amount_cents': cents,
                           'possible_duplicate': False,
                            '_merchant_context': merchant_context})
         return rows
@@ -448,13 +461,13 @@ class Ledger:
                 self.db, row['description'], row['account'],
                 p['mapping'].get('institution', ''), context.get('source_type', ''),
                 amount_cents=amount, country=context.get('country', ''),
-                account_type=destination['account_type'])
+                account_type=destination['account_type'], details=row['details'])
             if saved_type_rule and amount != 0:
                 kind = saved_type_rule['kind']
             category = 'Other' if kind in ('transfer', 'paypal_transfer') else 'Uncategorized'
             stored_kind = 'expense' if kind in ('transfer', 'paypal_transfer') else kind
-            self.db.execute('INSERT INTO transactions(import_id,source_row,account,date,description,amount_cents,kind,account_id) VALUES(?,?,?,?,?,?,?,?)',
-                (batch, row['source_row'], row['account'], row['date'], row['description'], amount,
+            self.db.execute('INSERT INTO transactions(import_id,source_row,account,date,description,details,amount_cents,kind,account_id) VALUES(?,?,?,?,?,?,?,?,?)',
+                (batch, row['source_row'], row['account'], row['date'], row['description'], row['details'], amount,
                  stored_kind, destination['id']))
             transaction_id = self.db.execute('SELECT max(id) FROM transactions').fetchone()[0]
             if kind == 'transfer':
@@ -471,7 +484,8 @@ class Ledger:
                     (saved_type_rule['id'], saved_type_rule['revision'],
                      'expense' if amount < 0 else 'income', transaction_id))
             outcome = merchant_rules.resolve(self.db, row['description'], account=row['account'],
-                                             institution=p['mapping'].get('institution', ''))
+                                             institution=p['mapping'].get('institution', ''),
+                                             details=row['details'])
             context=row.get('_merchant_context',{})
             category_rule=None
             if not (outcome and outcome.get('status')=='review') and kind in ('expense','transfer'):

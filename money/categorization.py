@@ -64,6 +64,11 @@ def _safe_evidence(evidence):
     }
     if source_type is not None:
         result['source_type'] = source_type
+    details = evidence.get('details', '')
+    if not isinstance(details, str) or len(details) > MAX_TEXT:
+        raise ValueError('Details evidence exceeds the decision limit.')
+    if details.strip():
+        result['details'] = details
     return result
 
 
@@ -142,7 +147,7 @@ def propose(evidence, *, adapter=None, rule=None, allow_bank_paypal=False):
         # A category rule is category evidence, not evidence about transaction type.
         # Continue type review without replacing the authoritative category.
     if (allow_bank_paypal and not item['kind_confirmed'] and explicit_category is None
-            and 'paypal' in item['description'].casefold()):
+            and 'paypal' in (item['description'] + '\0' + item.get('details', '')).casefold()):
         result.update(proposed_kind='paypal_transfer', reason='literal_bank_paypal')
         result['provenance']['bank_paypal_detector_version'] = BANK_PAYPAL_DETECTOR_VERSION
         return result

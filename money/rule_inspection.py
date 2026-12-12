@@ -186,7 +186,8 @@ def inspect_rule(jobs, db, rule_kind, rule_id, revision, source='ledger', view='
         elif rule_kind == 'type':
             winner = transfers.confirmed_type(db, row['description'], row['account'],
                 mapping.get('institution', ''), evidence.get('source_type', ''),
-                row['amount_cents'], _country(evidence.get('country')) or '', row['account_type'])
+                row['amount_cents'], _country(evidence.get('country')) or '', row['account_type'],
+                details=row.get('details', ''))
             eligible = bool(winner and winner['id'] == rule_id)
             reason = ('Eligible pending type decision.' if eligible else
                       'Conflicting authority or additional matching evidence requires review.')

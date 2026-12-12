@@ -3,7 +3,7 @@ import type { parseImportPreview, Transaction } from "../../lib/api/ledger.ts"
 export type Preview = ReturnType<typeof parseImportPreview>
 export type ImportAdapter = "generic" | "paypal"
 export type Mapping = {
-  date: string; description: string; amount: string
+  date: string; description: string; amount: string; details?: string
   date_format: string; expense_positive: boolean; institution: string
 }
 export type Setup = { source: string; filename: string; account: string; accountId: number | null; adapter: ImportAdapter; mapping: Mapping }

@@ -264,3 +264,50 @@ class PlanningMigrationTests(PlanningFixture):
         for table, values in before.items():
             self.assertEqual([tuple(row) for row in db.execute(f'SELECT * FROM {table}')], values)
         self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+
+class CombinedWriterTests(PlanningFixture):
+    def combined(self, payload, other, category, version):
+        def save():
+            edit = self.ledger.update_in_transaction(
+                other, {'kind': 'expense', 'category': category, 'irregular': False, 'group_name': ''},
+                expected_review_version=version)
+            return {'edit': edit['review_version'],
+                    'reimbursement': self.plans.save_reimbursement_in_transaction(**payload)}
+        return self.plans.mutate('review_and_reimbursement', payload, save)
+
+    def setup_rows(self):
+        original = self.add('2026-01-01', -100)
+        incoming = self.add('2026-02-01', 70, category='Other', kind='income')
+        other = self.add('2026-02-02', -500, category='Dining')
+        version = self.ledger.db.execute('SELECT review_version FROM transactions WHERE id=?',
+                                         (other,)).fetchone()[0]
+        return original, incoming, other, version
+
+    def category(self, identifier):
+        return self.ledger.db.execute('SELECT category FROM transactions WHERE id=?',
+                                      (identifier,)).fetchone()[0]
+
+    def test_two_writers_commit_together_with_one_receipt(self):
+        original, incoming, other, version = self.setup_rows()
+        payload = self.refund_payload(incoming, original, 70)
+        saved = self.combined(payload, other, 'Groceries', version)
+        self.assertEqual(self.category(other), 'Groceries')
+        self.assertEqual(saved['result']['reimbursement']['revision'], 1)
+        self.assertEqual(self.plans.operation(payload['operation_id'])['status'], 'saved')
+
+    def test_failure_in_second_writer_rolls_back_the_first(self):
+        original, incoming, other, version = self.setup_rows()
+        payload = self.refund_payload(incoming, original, 70)
+        payload['allocations'][0]['expected_review_version'] = 999
+        with self.assertRaises(Conflict):
+            self.combined(payload, other, 'Groceries', version)
+        self.assertEqual(self.category(other), 'Dining')
+        self.assertEqual(self.plans.operation(payload['operation_id'])['status'], 'absent')
+        self.assertEqual(self.ledger.db.execute('SELECT count(*) FROM reimbursement_sets').fetchone()[0], 0)
+
+    def test_in_transaction_writers_refuse_to_open_their_own(self):
+        with self.assertRaises(RuntimeError):
+            self.ledger.update_in_transaction(1, {})
+        with self.assertRaises(RuntimeError):
+            self.plans.save_reimbursement_in_transaction()

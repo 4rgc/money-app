@@ -47,6 +47,17 @@ def attach(ledger, import_id, destination, rows, mapping):
         ledger._reconcile_paypal_funding()
 
 
+def _referenced(db, transaction_id):
+    return db.execute('''SELECT 1 FROM paypal_events WHERE transaction_id=?1
+        UNION ALL SELECT 1 FROM paypal_funding_matches WHERE transaction_id=?1
+        UNION ALL SELECT 1 FROM transfer_pairs WHERE debit_transaction_id=?1 OR credit_transaction_id=?1
+        UNION ALL SELECT 1 FROM reimbursement_allocations
+            WHERE incoming_transaction_id=?1 OR expense_transaction_id=?1
+        UNION ALL SELECT 1 FROM recurring_charges WHERE transaction_id=?1
+        UNION ALL SELECT 1 FROM paypal_native_events WHERE cad_transaction_id=?1''',
+        (transaction_id,)).fetchone() is not None
+
+
 def revalue(ledger):
     """Fill in rows that were stored before their day's rate was published; returns how many.
 
@@ -67,7 +78,7 @@ def revalue(ledger):
                 continue
             changed += 1
             if row['kind'] == 'unreviewed' and row['category'] == 'Uncategorized' \
-                    and row['review_version'] == 0 and not row['manual']:
+                    and row['review_version'] == 0 and not row['manual'] and not _referenced(ledger.db, row['id']):
                 ledger.db.execute('UPDATE currency_sources SET transaction_id=NULL WHERE transaction_id=?', (row['id'],))
                 ledger.db.execute('DELETE FROM transactions WHERE id=?', (row['id'],))
                 continue

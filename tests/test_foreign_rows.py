@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from money import foreign_rows
 from money.ledger import Ledger
@@ -82,6 +83,21 @@ class ForeignRowTests(unittest.TestCase):
         foreign_rows.revalue(self.ledger)
         kept = next(r for r in self.ledger.transactions() if r['id'] == row['id'])
         self.assertEqual((kept['amount_cents'], kept['category']), (-2720, 'Groceries'))
+
+    def test_a_row_other_records_point_to_is_updated_in_place_not_deleted(self):
+        row = self.load()['Fictional USD lunch']
+        seed_rates(self.db, '1.36')
+        with patch.object(foreign_rows, '_referenced', return_value=True):
+            foreign_rows.revalue(self.ledger)
+        kept = next(r for r in self.ledger.transactions() if r['id'] == row['id'])
+        self.assertEqual((kept['amount_cents'], kept['cad_basis']), (-2720, 'converted'))
+
+    def test_missing_rates_make_the_report_incomplete_even_after_review(self):
+        row = self.load()['Fictional USD lunch']
+        self.ledger.update(row['id'], {'kind': 'expense', 'category': 'Dining',
+                                       'irregular': False, 'group_name': ''})
+        summary = self.ledger.report('2017-01')['summary']
+        self.assertEqual((summary['foreign_rate_unavailable_count'], summary['incomplete']), (2, True))
 
     def test_rows_stored_before_the_migration_become_transactions_on_open(self):
         seed_rates(self.db, '1.36')

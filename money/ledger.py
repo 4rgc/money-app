@@ -1051,73 +1051,92 @@ class Ledger:
         return dict(kind=fields['kind'], category=fields['category'].strip(),
                     irregular=fields['irregular'], group_name=fields['group_name'].strip())
 
-    def update(self, transaction_id, changes, *, expected=None, expected_review_version=None):
+    @staticmethod
+    def _check_update_ids(transaction_id, expected_review_version):
         if type(transaction_id) is not int or not 1 <= transaction_id <= 2**63 - 1:
             raise ValueError('Transaction ID must be a positive integer in the supported range.')
         if expected_review_version is not None and (
                 type(expected_review_version) is not int or expected_review_version < 0):
             raise ValueError('Expected review version must be a non-negative integer.')
+
+    def _review_changes(self, changes):
         review = self._review_fields(changes)
         if review['kind'] == 'paypal_transfer' and review['category'] == 'Uncategorized':
             review['category'] = 'Other'
-        sql = '''UPDATE transactions SET kind=?,category=?,irregular=?,group_name=?,
-                 review_version=review_version+1 WHERE id=?'''
+        return review
+
+    def update(self, transaction_id, changes, *, expected=None, expected_review_version=None):
+        self._check_update_ids(transaction_id, expected_review_version)
+        review = self._review_changes(changes)
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            from money.planning import guard_review_edit
-            guard_review_edit(self.db, transaction_id, review)
-            current_transfer_status = transfers.status(self.db, transaction_id)[0]
-            legacy_transfer = current_transfer_status == 'legacy'
-            preserve_legacy_intent = (
-                expected_review_version is None
-                and review['kind'] == 'expense'
-                and current_transfer_status in ('unpaired', 'paired'))
-            stored_kind = ('transfer' if legacy_transfer and review['kind'] == 'transfer'
-                           else 'expense' if review['kind'] in ('transfer', 'paypal_transfer')
-                           else review['kind'])
-            parameters = (stored_kind, review['category'], review['irregular'],
-                          review['group_name'], transaction_id)
-            update_sql = sql
-            if expected is not None:
-                baseline = self._review_fields(expected)
-                update_sql += ' AND kind=? AND category=? AND irregular=? AND group_name=?'
-                baseline_kind = ('transfer' if legacy_transfer and baseline['kind'] == 'transfer'
-                                 else 'expense' if baseline['kind'] == 'paypal_transfer'
-                                 else 'expense' if baseline['kind'] == 'transfer'
-                                 else baseline['kind'])
-                parameters += (baseline_kind, baseline['category'],
-                               baseline['irregular'], baseline['group_name'])
-            if expected_review_version is not None:
-                update_sql += ' AND review_version=?'
-                parameters += (expected_review_version,)
-            # Keep the review's separate classification provenance in step with
-            # a deliberate edit; derived jobs never overwrite this decision.
-            cursor = self.db.execute(update_sql, parameters)
-            if cursor.rowcount != 1:
-                if self.db.execute('SELECT 1 FROM transactions WHERE id=?', (transaction_id,)).fetchone():
-                    raise ReviewConflict('This transaction changed in another tab. Load the saved values and reapply your edit.')
-                raise ValueError('Transaction not found.')
-            self.db.execute('UPDATE transactions SET paypal_transfer_intent=? WHERE id=?',
-                            (int(review['kind'] == 'paypal_transfer'), transaction_id))
-            transfers.classify(self.db, transaction_id,
-                               transfer=review['kind'] == 'transfer' or preserve_legacy_intent,
-                               category=review['category'])
-            self.db.execute('''UPDATE classification_decisions SET manual_override=1,
-                updated_at=CURRENT_TIMESTAMP WHERE transaction_id=?''', (transaction_id,))
-            if not self.db.execute('SELECT 1 FROM classification_decisions WHERE transaction_id=?',
-                                   (transaction_id,)).fetchone():
-                from money.categorization import CATEGORY_SET_VERSION
-                from money.normalization import NORMALIZATION_VERSION
-                self.db.execute('''INSERT INTO classification_decisions
-                    (transaction_id,status,category,normalization_version,rules_version,
-                     category_set_version,category_provenance,manual_override)
-                    VALUES(?,'review',?,?,'user-rules-v1',?,'{}',1)''',
-                    (transaction_id, review['category'], NORMALIZATION_VERSION,
-                      CATEGORY_SET_VERSION))
-            self._reconcile_paypal_funding()
-            persisted = self.db.execute('''SELECT kind,category,irregular,group_name,review_version
-                FROM transactions WHERE id=?''', (transaction_id,)).fetchone()
-            state, paired_id = transfers.status(self.db, transaction_id)
+            return self._update_in_transaction(transaction_id, review, expected, expected_review_version)
+
+    def update_in_transaction(self, transaction_id, changes, *, expected=None, expected_review_version=None):
+        """Run `update` inside the caller's open write transaction; the caller commits or rolls back."""
+        if not self.db.in_transaction:
+            raise RuntimeError('update_in_transaction needs an open write transaction.')
+        self._check_update_ids(transaction_id, expected_review_version)
+        review = self._review_changes(changes)
+        return self._update_in_transaction(transaction_id, review, expected, expected_review_version)
+
+    def _update_in_transaction(self, transaction_id, review, expected, expected_review_version):
+        sql = '''UPDATE transactions SET kind=?,category=?,irregular=?,group_name=?,
+                 review_version=review_version+1 WHERE id=?'''
+        from money.planning import guard_review_edit
+        guard_review_edit(self.db, transaction_id, review)
+        current_transfer_status = transfers.status(self.db, transaction_id)[0]
+        legacy_transfer = current_transfer_status == 'legacy'
+        preserve_legacy_intent = (
+            expected_review_version is None
+            and review['kind'] == 'expense'
+            and current_transfer_status in ('unpaired', 'paired'))
+        stored_kind = ('transfer' if legacy_transfer and review['kind'] == 'transfer'
+                       else 'expense' if review['kind'] in ('transfer', 'paypal_transfer')
+                       else review['kind'])
+        parameters = (stored_kind, review['category'], review['irregular'],
+                      review['group_name'], transaction_id)
+        update_sql = sql
+        if expected is not None:
+            baseline = self._review_fields(expected)
+            update_sql += ' AND kind=? AND category=? AND irregular=? AND group_name=?'
+            baseline_kind = ('transfer' if legacy_transfer and baseline['kind'] == 'transfer'
+                             else 'expense' if baseline['kind'] == 'paypal_transfer'
+                             else 'expense' if baseline['kind'] == 'transfer'
+                             else baseline['kind'])
+            parameters += (baseline_kind, baseline['category'],
+                           baseline['irregular'], baseline['group_name'])
+        if expected_review_version is not None:
+            update_sql += ' AND review_version=?'
+            parameters += (expected_review_version,)
+        # Keep the review's separate classification provenance in step with
+        # a deliberate edit; derived jobs never overwrite this decision.
+        cursor = self.db.execute(update_sql, parameters)
+        if cursor.rowcount != 1:
+            if self.db.execute('SELECT 1 FROM transactions WHERE id=?', (transaction_id,)).fetchone():
+                raise ReviewConflict('This transaction changed in another tab. Load the saved values and reapply your edit.')
+            raise ValueError('Transaction not found.')
+        self.db.execute('UPDATE transactions SET paypal_transfer_intent=? WHERE id=?',
+                        (int(review['kind'] == 'paypal_transfer'), transaction_id))
+        transfers.classify(self.db, transaction_id,
+                           transfer=review['kind'] == 'transfer' or preserve_legacy_intent,
+                           category=review['category'])
+        self.db.execute('''UPDATE classification_decisions SET manual_override=1,
+            updated_at=CURRENT_TIMESTAMP WHERE transaction_id=?''', (transaction_id,))
+        if not self.db.execute('SELECT 1 FROM classification_decisions WHERE transaction_id=?',
+                               (transaction_id,)).fetchone():
+            from money.categorization import CATEGORY_SET_VERSION
+            from money.normalization import NORMALIZATION_VERSION
+            self.db.execute('''INSERT INTO classification_decisions
+                (transaction_id,status,category,normalization_version,rules_version,
+                 category_set_version,category_provenance,manual_override)
+                VALUES(?,'review',?,?,'user-rules-v1',?,'{}',1)''',
+                (transaction_id, review['category'], NORMALIZATION_VERSION,
+                  CATEGORY_SET_VERSION))
+        self._reconcile_paypal_funding()
+        persisted = self.db.execute('''SELECT kind,category,irregular,group_name,review_version
+            FROM transactions WHERE id=?''', (transaction_id,)).fetchone()
+        state, paired_id = transfers.status(self.db, transaction_id)
         return {'updated': transaction_id,
                 'review': {'kind': persisted['kind'], 'category': persisted['category'],
                            'irregular': bool(persisted['irregular']),

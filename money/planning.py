@@ -316,6 +316,15 @@ class Planning:
                 'candidate_offset': offset, 'candidate_limit': limit}
 
     def save_reimbursement(self, **payload):
+        return self.mutate('reimbursement', payload, self._prepare_reimbursement(payload))
+
+    def save_reimbursement_in_transaction(self, **payload):
+        """Write the reimbursement inside the caller's open `mutate`; no receipt is recorded here."""
+        if not self.db.in_transaction:
+            raise RuntimeError('save_reimbursement_in_transaction needs an open write transaction.')
+        return self._prepare_reimbursement(payload)()
+
+    def _prepare_reimbursement(self, payload):
         if set(payload) != {'incoming_transaction_id', 'expected_review_version', 'expected_revision',
                             'operation_id', 'allocations', 'remainder_kind'}:
             raise ValueError('Provide only the reimbursement save fields.')
@@ -383,7 +392,7 @@ class Planning:
             result = self.reimbursements(incoming)['reimbursements'][0]
             result['review_version'] = version + 1
             return result
-        return self.mutate('reimbursement', payload, save)
+        return save
 
 
 def guard_review_edit(db, transaction_id, review):

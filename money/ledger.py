@@ -587,6 +587,38 @@ class Ledger:
             ['paypal-group-v1', account_id, group['date'], group['time'], group['timezone']],
             separators=(',', ':')).encode()).hexdigest()
 
+    def _rebind_purchase_key(self, group_id, new_key, event, events):
+        """Move a purchase whose key changed onto its new key (ADR 0020).
+
+        Only when the group holds exactly one earlier purchase of the same amount
+        that no event of this interpretation still uses.
+        """
+        keys = set()
+        for item in events:
+            identity = (['funding', item['date']] if item['kind'] == 'funding' else
+                        [item['kind'], item.get('description', ''), item['date']])
+            keys.add(hashlib.sha256(json.dumps(
+                identity, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest())
+        earlier = [row for row in self.db.execute(
+            '''SELECT event_key,transaction_id FROM paypal_events
+               WHERE group_id=? AND kind='purchase' AND amount_cents IS ?''',
+            (group_id, event.get('amount_cents'))) if row['event_key'] not in keys]
+        if len(earlier) != 1:
+            return None
+        old_key = earlier[0]['event_key']
+        self.db.execute('PRAGMA defer_foreign_keys=ON')
+        self.db.execute('''UPDATE paypal_events SET event_key=?,description=?,date=?
+            WHERE group_id=? AND event_key=?''',
+            (new_key, event.get('description', ''), event['date'], group_id, old_key))
+        for table, column, group_column in (
+                ('paypal_native_events', 'event_key', 'group_id'),
+                ('paypal_native_event_evidence', 'event_key', 'group_id'),
+                ('paypal_currency_matches', 'purchase_event_key', 'purchase_group_id'),
+                ('paypal_currency_matches', 'incoming_event_key', 'purchase_group_id')):
+            self.db.execute(f'UPDATE {table} SET {column}=? WHERE {group_column}=? AND {column}=?',
+                            (new_key, group_id, old_key))
+        return {'transaction_id': earlier[0]['transaction_id']}
+
     def _reprocess_paypal_group(self, group_id, destination):
         from money import paypal
         evidence = self.db.execute('''SELECT e.import_id,e.source_row,i.source,i.mapping
@@ -714,6 +746,9 @@ class Ledger:
                 identity, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
             existing = self.db.execute('''SELECT transaction_id FROM paypal_events
                 WHERE group_id=? AND event_key=?''', (group_id, event_key)).fetchone()
+            if not existing and event['kind'] == 'purchase':
+                existing = self._rebind_purchase_key(
+                    group_id, event_key, event, interpretation['events'])
             prior_merchant = self.db.execute('''SELECT kind,amount_cents,transaction_id FROM paypal_events
                 WHERE group_id=? AND kind IN ('purchase','refund') LIMIT 1''',
                 (group_id,)).fetchone()

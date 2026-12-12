@@ -2,7 +2,7 @@
 import sqlite3
 
 
-CURRENT_SCHEMA_VERSION = 15
+CURRENT_SCHEMA_VERSION = 16
 
 
 _FOUNDATION_TABLES = (
@@ -563,6 +563,11 @@ def migrate(db):
         from money.currency_storage import migrate_holidays
         _apply(db, (), 15, migrate_holidays)
         version = 15
+
+    if version == 15:
+        from money.income_categories import migrate as migrate_income_categories
+        _apply(db, (), 16, migrate_income_categories)
+        version = 16
 
     if version != CURRENT_SCHEMA_VERSION:
         raise sqlite3.DatabaseError('Database schema migration did not reach the current version.')

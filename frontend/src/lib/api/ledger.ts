@@ -349,7 +349,7 @@ function parseCovers(value: unknown): CoveredRange {
 }
 export type ImportRange = {
   import_id: number; account_id: number | null; account: string
-  covered_from: string; covered_to: string; inferred: boolean
+  covered_from: string; covered_to: string; inferred: boolean; revision: number
 }
 export function parseImportRanges(value: unknown): ImportRange[] {
   return array(value, (raw) => {
@@ -360,9 +360,22 @@ export function parseImportRanges(value: unknown): ImportRange[] {
       import_id: integer(item.import_id),
       account_id: item.account_id === null ? null : integer(item.account_id),
       account: text(item.account), covered_from: range.from, covered_to: range.to,
-      inferred: bool(item.inferred),
+      inferred: bool(item.inferred), revision: positiveId(item.revision),
     }
   })
+}
+export type AccountClosure = { account_id: number; account: string; closed_on: string; revision: number }
+const validDay = (day: string) => validCoveredRange({ from: day, to: day })
+export function parseAccountClosures(value: unknown): AccountClosure[] {
+  return array(value, (raw) => {
+    const item = object(raw)
+    const closed_on = text(item.closed_on)
+    if (!validDay(closed_on)) throw new ContractError()
+    return { account_id: positiveId(item.account_id), account: text(item.account), closed_on, revision: positiveId(item.revision) }
+  })
+}
+export function parseCoverageWrite(value: unknown) {
+  return { revision: positiveId(object(value).revision) }
 }
 export type PayPalImportPreview = {
   token: string

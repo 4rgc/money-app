@@ -21,6 +21,9 @@ function fixture() {
     createAccount: async () => ({ status: "uncertain" as const, message: "unknown" }),
     accountCreation: async () => ({ status: "failed" as const, message: "offline", retryable: true }),
     importRanges: async () => ({ status: "ok" as const, value: [] }),
+    accountClosures: async () => ({ status: "ok" as const, value: [] }),
+    editImportRange: async () => ({ status: "ok" as const, value: null }),
+    closeAccount: async () => ({ status: "ok" as const, value: null }),
     importStatus: async () => ({ status: "failed" as const, message: "offline", retryable: true }),
     previewImport: async (): Promise<ApiResult<Preview>> => ({ status: "ok", value: structuredClone(preview) }),
     transactions: async (): Promise<ApiResult<Transaction[]>> => ({ status: "ok", value: [] }),
@@ -201,4 +204,28 @@ test("competing import rejection discards token and forces fresh duplicate revie
   await store.continue()
   assert.equal(store.getSnapshot().preview?.token, "fresh")
   assert.deepEqual(store.getSnapshot().selected, [])
+})
+
+test("editing a covered range sends the loaded revision once and reloads; a conflict is shown, not replayed", async () => {
+  const { store, api } = fixture()
+  const range = { import_id: 3, account_id: 1, account: "Fictional", covered_from: "2026-01-01", covered_to: "2026-01-31", inferred: true, revision: 2 }
+  const writes: unknown[][] = []
+  api.editImportRange = async (...args: unknown[]) => { writes.push(args); return { status: "conflict" as const, message: "This range changed." } }
+  await store.editRange(range, { from: "2025-12-25", to: "2026-01-31" })
+  assert.deepEqual(writes.map(call => call.slice(0, 3)), [[3, { from: "2025-12-25", to: "2026-01-31" }, 2]])
+  assert.equal(store.getSnapshot().coverageNotice, "This range changed.")
+})
+
+test("closing an account sends revision 0 first and shows the stored stop date after reload", async () => {
+  const { store, api } = fixture()
+  const writes: unknown[][] = []
+  let closures: { account_id: number; account: string; closed_on: string; revision: number }[] = []
+  api.accountClosures = async () => ({ status: "ok" as const, value: closures })
+  api.closeAccount = async (...args: unknown[]) => {
+    writes.push(args); closures = [{ account_id: 1, account: "Fictional", closed_on: "2026-10-31", revision: 1 }]
+    return { status: "ok" as const, value: null }
+  }
+  await store.closeAccount(1, "2026-10-31")
+  assert.deepEqual(writes[0].slice(0, 3), [1, "2026-10-31", 0])
+  assert.equal(store.getSnapshot().closures[0].closed_on, "2026-10-31")
 })

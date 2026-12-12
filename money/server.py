@@ -233,6 +233,12 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                             raise ValueError('Provide account name, operation ID and optional type.')
                         result = ledger.create_account(data['name'], data['operation_id'],
                                                        data.get('account_type', 'regular'))
+                    elif parsed.path == '/api/imports/range':
+                        result = ledger.edit_import_range(data['import_id'], data['covers'],
+                                                          data['expected_revision'], data['operation_id'])
+                    elif parsed.path == '/api/accounts/close':
+                        result = ledger.close_account(data['account_id'], data['closed_on'],
+                                                      data['expected_revision'], data['operation_id'])
                     elif parsed.path == '/api/commit':
                         result = ledger.commit(data['token'], data['selected'], data.get('covers'))
                     elif parsed.path == '/api/update':
@@ -490,6 +496,16 @@ def handler_for(ledger, origin, merchant_review=None, categorization=None, web_r
                     if parsed.query:
                         raise ValueError('Import ranges does not accept filters.')
                     return self.send(200, ledger.import_ranges())
+                if parsed.path == '/api/accounts/closures':
+                    if parsed.query:
+                        raise ValueError('Account closures do not accept filters.')
+                    return self.send(200, ledger.account_closures())
+                if parsed.path == '/api/coverage/receipt':
+                    query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True,
+                                     errors='strict', max_num_fields=1)
+                    if set(query) != {'operation_id'} or len(query['operation_id']) != 1:
+                        raise ValueError('Provide one operation ID.')
+                    return self.send(200, ledger.coverage_receipt(query['operation_id'][0]))
                 if parsed.path == '/api/paypal/problems':
                     if parsed.query:
                         raise ValueError('PayPal problems does not accept filters.')

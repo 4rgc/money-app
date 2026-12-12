@@ -1,34 +1,34 @@
 ## ADDED Requirements
 
-### Requirement: Preserve merchant knowledge during PayPal reconciliation
-Explicit reconciliation SHALL preserve useful bank category knowledge and offer its category, regularity and group for an eligible PayPal purchase. Conflicting protected merchant decisions SHALL require separate resolution. Future rule reuse SHALL require separate consent and show narrow exact scopes; broad existing rules SHALL NOT be silently rewritten or deleted.
+### Requirement: Preserve merchant knowledge when a PayPal charge links
+When a PayPal-mentioning bank charge links to a PayPal purchase, automatically or by an answer, the system SHALL preserve useful bank category knowledge and offer its category, regularity and group for the purchase as a pre-selected suggestion. Conflicting protected merchant decisions SHALL need a separate answer. Future rule reuse SHALL require separate consent and show narrow exact scopes; broad existing rules SHALL NOT be silently rewritten or deleted.
 
 #### Scenario: Carry known category to the merchant purchase
-- **WHEN** the bank entry has a confirmed category and the corresponding PayPal purchase has no conflicting protected metadata
-- **THEN** preview shows both records and proposed merchant metadata, and confirmation preserves the bank metadata while classifying the purchase with the confirmed choices
+- **WHEN** a linked bank charge has a confirmed category and the PayPal purchase has no conflicting protected metadata
+- **THEN** the purchase's category question offers that category pre-selected, nothing saves without a tap, and the bank metadata is preserved
 
 #### Scenario: Consent to narrow future reuse
-- **WHEN** the user separately consents to the previewed bank type and PayPal merchant-category knowledge
-- **THEN** future matching imports reuse those exact scoped decisions without requiring the temporary page, while unrelated broad rules and protected history remain unchanged
+- **WHEN** the user separately consents to the bank type and PayPal merchant-category knowledge shown with the answer
+- **THEN** future matching imports reuse those exact scoped decisions while unrelated broad rules and protected history remain unchanged
 
 #### Scenario: Future authority conflicts
 - **WHEN** proposed future knowledge cannot resolve existing applicable authority safely
-- **THEN** preview explains the conflict and refuses that reusable correction rather than claiming future imports are fixed
+- **THEN** the question explains the conflict and refuses that reusable correction rather than claiming future imports are fixed
 
 ### Requirement: Categorize PayPal purchases by their underlying merchant
 The system SHALL categorize supported PayPal purchases and refunds using merchant evidence from PayPal rather than a bank's generic processor description. A supported native-currency purchase SHALL be eligible for category review independently of unavailable CAD valuation. Existing confirmed-rule scope, learning consent, manual protections and review policy SHALL apply. PayPal transfer SHALL describe a movement type, not a spending category.
 
 #### Scenario: Resolve a bank processor description to a merchant purchase
-- **WHEN** a bank-side PayPal transfer is reconciled with funding for a resolved PayPal merchant purchase
+- **WHEN** a PayPal purchase outgoing bank charge is linked to the PayPal purchase incoming bank funds of a resolved PayPal merchant purchase
 - **THEN** the merchant expense follows the existing categorization workflow while both funding legs remain non-spending and original bank and PayPal descriptions remain inspectable
 
 #### Scenario: Merchant category is not yet known
 - **WHEN** PayPal evidence establishes a purchase but no applicable rule or accepted review establishes its category
-- **THEN** the purchase enters normal category review without a PayPal processing-error notification, and neither merchant identity nor processor recognition invents a category
+- **THEN** the purchase becomes a category question in the inbox without a PayPal processing error, and neither merchant identity nor processor recognition invents a category
 
 #### Scenario: USD purchase is understood before CAD valuation
 - **WHEN** supported evidence establishes a USD PayPal purchase but no actual CAD conversion is available
-- **THEN** the merchant can be categorized using its native amount/currency and existing review policy; the missing CAD valuation is separately disclosed, not shown as a zero amount or an unsupported merchant
+- **THEN** the merchant can be categorized using its native amount/currency and existing category policy; the missing CAD valuation is separately disclosed, not shown as a zero amount or an unsupported merchant
 
 #### Scenario: Account conversion rule does not authorize category learning
 - **WHEN** an account-specific expected value helps match a purchase to an outgoing bank charge
@@ -36,7 +36,18 @@ The system SHALL categorize supported PayPal purchases and refunds using merchan
 
 #### Scenario: Reprocessing encounters a manual decision
 - **WHEN** new PayPal evidence or changed rules cause derived activity to be reconsidered
-- **THEN** explicit manual decisions and unsaved review baselines remain protected, with conflicting changes requiring the existing revision-bound review workflow
+- **THEN** explicit manual decisions and unsaved review baselines remain protected, with conflicting changes requiring the existing revision-bound answer workflow
+
+### Requirement: Direct category questions to PayPal purchases
+A category question SHALL go to the PayPal purchase on the PayPal account, never to a PayPal-mentioning bank row, which linking or its own question covers, and never to a row already typed or paired.
+
+#### Scenario: Linked bank charge is not asked
+- **WHEN** a PayPal-mentioning bank charge links to a PayPal purchase
+- **THEN** only the purchase gets a category question
+
+#### Scenario: Typed or paired row is not asked
+- **WHEN** a row is already typed by a rule or the owner, or is paired as a transfer
+- **THEN** no category question is created for it
 
 ### Requirement: Normalize merchant evidence
 The system SHALL preserve the original transaction description and produce deterministic, versioned search variants for English, French, Japanese and mixed-script text. Normalization SHALL use verified institution-specific patterns, retain merchant-bearing text and support Unicode width, case, punctuation and whitespace normalization.
@@ -103,7 +114,7 @@ Categorization SHALL use finite, configurable request deadlines and bounded retr
 
 #### Scenario: Local model exceeds the bounded attempts
 - **WHEN** the configured request attempts are exhausted without a usable local-model response
-- **THEN** processing stops visibly, processed counts and remaining unprocessed transactions or sample rows are distinguished, existing proposals remain reviewable, and retrying the job requires explicit user action without a remote fallback
+- **THEN** processing stops visibly, processed counts and remaining unprocessed transactions are distinguished, existing proposals remain reviewable, and retrying the job requires explicit user action without a remote fallback
 
 ### Requirement: Separate merchant identity from spending category
 The system SHALL decide transaction type, merchant identity and spending category as separate results with separate evidence and confidence. Merchant business data SHALL be category evidence, not a conclusive spending category, and insufficient evidence SHALL leave the category unresolved.
@@ -116,12 +127,12 @@ The system SHALL decide transaction type, merchant identity and spending categor
 - **WHEN** a transaction is confirmed as an investment trade or contribution
 - **THEN** merchant or business-category evidence does not turn it into spending
 
-#### Scenario: Unpaired transfer remains an expense or expense offset
-- **WHEN** a transaction is explicitly classified as Transfer and has no unique eligible opposite-signed leg in another owned account
-- **THEN** a negative amount contributes expense by default in Other and a positive amount contributes an expense offset by default in Other, neither is counted as income, and the transaction remains editable and visible in the Transfers review queue
+#### Scenario: Typed transfer is settled by its type
+- **WHEN** a transaction is typed as Transfer
+- **THEN** it is settled by its type, as income-and-savings specifies
 
 #### Scenario: Pairing does not change source evidence
-- **WHEN** two explicitly classified Transfer legs are paired as a personal transfer
+- **WHEN** two explicitly classified Transfer legs are paired as a transfer
 - **THEN** both are excluded from expense and income totals while their imported signed amounts and raw source records remain unchanged
 
 ### Requirement: Use the canonical spending categories
@@ -136,7 +147,7 @@ The system SHALL use a replaceable local decision interface returning category s
 
 #### Scenario: Uncertain category
 - **WHEN** the best category result does not satisfy its evaluated acceptance policy
-- **THEN** the transaction enters the review queue with proposed choices rather than being auto-accepted
+- **THEN** the transaction becomes a category question with proposed choices rather than being auto-accepted
 
 ### Requirement: Evaluate automation
 The system SHALL evaluate retrieval and accepted decisions on held-out, merchant-disjoint confirmed data, reporting Canadian and Japanese results separately. Reports SHALL include retrieval recall, candidate misses, auto-accepted precision, coverage, false acceptance, abstention, category accuracy, unseen-merchant performance, sample size and runtime cost.
@@ -157,7 +168,7 @@ The system SHALL record normalization, rule, retrieval, model, index and categor
 - **THEN** the affected set is previewed and manual overrides remain protected unless explicitly included
 
 ### Requirement: Review provisional merchant matches and confirm reusable knowledge
-The system SHALL explain provisional merchant matches and require explicit confirmation before persisting merchant/category knowledge. Merchant identity alone SHALL NOT assign a category. Bulk selection SHALL NOT broaden learning scope. A visible new-review learning control SHALL be enabled by default but may be unchecked before approval; legacy approvals, ordinary saves, and sample judgments SHALL NOT create ledger rules. Sample judgments SHALL be source-fingerprint bound.
+The system SHALL explain provisional merchant matches and require explicit confirmation before persisting merchant/category knowledge. Merchant identity alone SHALL NOT assign a category. Bulk selection SHALL NOT broaden learning scope. A visible new-review learning control SHALL be enabled by default but may be unchecked before approval; legacy approvals and ordinary saves SHALL NOT create ledger rules.
 
 #### Scenario: Confirm a match and learn its category
 - **WHEN** the user confirms a pending expense group, selects a canonical category, and explicitly enables learning for that confirmation
@@ -172,10 +183,10 @@ The system SHALL explain provisional merchant matches and require explicit confi
 - **THEN** it is explained as provisional and cannot create or apply a category rule unless the user explicitly confirms the relevant identity and category
 
 ### Requirement: Cascade only explicit confirmed rules
-After confirmation, the system SHALL apply unique, active, confirmed category rules only to eligible pending expenses or unpaired Transfers with matching scope and unchanged baselines. Category rules SHALL NOT change transaction type or categorize non-expenses. Preserve source context, raw imports and manual decisions.
+After confirmation, the system SHALL apply unique, active, confirmed category rules only to eligible pending expenses with matching scope and unchanged baselines. Category rules SHALL NOT change transaction type or categorize non-expenses. Preserve source context, raw imports and manual decisions.
 
 #### Scenario: Exact confirmed rule resolves waiting cards across pages
-- **WHEN** confirming one group creates a category rule that exactly matches another pending expense group on a different review page and all scoped evidence agrees
+- **WHEN** confirming one group creates a category rule that exactly matches another pending expense group elsewhere in the inbox and all scoped evidence agrees
 - **THEN** the waiting group is automatically assigned that category with rule provenance and no model-quality or unattended-model-acceptance claim
 
 #### Scenario: Ambiguous or fuzzy-only category remains pending
@@ -183,16 +194,16 @@ After confirmation, the system SHALL apply unique, active, confirmed category ru
 - **THEN** the group remains pending for review and its category is unchanged
 
 #### Scenario: Protected decision or excluded movement
-- **WHEN** a candidate cascade group has a manual override, changed baseline, investment-trade or contribution type, or is a paired Personal transfer
+- **WHEN** a candidate cascade group has a manual override, changed baseline, investment-trade or contribution type, or is a paired transfer
 - **THEN** the cascade leaves that decision unchanged
 
 #### Scenario: Category rule cannot convert income or another non-expense
 - **WHEN** a category rule matches a transaction whose original type is income or another non-expense
 - **THEN** the category rule does not change its type or assign an expense category
 
-#### Scenario: Category rule applies to an unpaired Transfer
-- **WHEN** an unpaired Transfer matches a confirmed category rule and its baseline is unchanged
-- **THEN** the expense category may be reused without changing Transfer identity or pairing eligibility
+#### Scenario: Category rule does not reach a typed transfer
+- **WHEN** a typed Transfer matches a confirmed category rule
+- **THEN** no expense category is applied because the row is not spending
 
 ### Requirement: Reuse separately confirmed transaction-type rules
 The system SHALL reuse a transaction type only from a separately confirmed type rule with matching scope and unchanged original type baseline. Saved rules may reuse confirmed transaction types and categories, including Transfer, with existing learning consent and scope.
@@ -200,10 +211,6 @@ The system SHALL reuse a transaction type only from a separately confirmed type 
 #### Scenario: Apply a separately confirmed transaction-type rule
 - **WHEN** a saved transaction-type rule matches an eligible record whose original type baseline is unchanged
 - **THEN** the confirmed type may be reused with its rule provenance; a category rule alone cannot authorize that type change
-
-#### Scenario: Sample judgment isolation
-- **WHEN** the user confirms a category judgment from prepared sample data
-- **THEN** the judgment is stored only against that source hash and cannot create ledger merchant/category rules or modify transactions
 
 ### Requirement: Preview and safely correct confirmed merchant rules
 The system SHALL let users inspect confirmed rules and their aliases, preview rule changes, and explicitly update a category, disable a rule, or exclude an alias. A change SHALL be committed only against the previewed rule revision. Its impact preview SHALL distinguish pending and automatically derived decisions and SHALL protect explicit manual overrides. Stale proposal/rule revisions or changed transaction baselines SHALL conflict rather than silently overwrite decisions.
@@ -261,18 +268,18 @@ The system MAY use the existing local read-only merchant/place index to corrobor
 - **THEN** the rule and user knowledge remain intact, with index provenance used only to explain current corroboration
 
 ### Requirement: Keep place corroboration bounded and non-authoritative
-Missing index/place/location is unknown, not a global failure. Issuer country SHALL NOT be treated as transaction location. Conflicting or ambiguous branch/location evidence SHALL remain pending. Index refresh, absence or changed place evidence SHALL NOT erase confirmed user rules. Sample decisions remain isolated by source hash; no external request or model write path is permitted.
+Missing index/place/location is unknown, not a global failure. Issuer country SHALL NOT be treated as transaction location. Conflicting or ambiguous branch/location evidence SHALL remain pending. Index refresh, absence or changed place evidence SHALL NOT erase confirmed user rules. No external request or model write path is permitted.
 
 #### Scenario: Issuer country is not transaction location
 - **WHEN** account issuer country is known but transaction location is unavailable
 - **THEN** issuer country alone is not treated as place corroboration
 
 #### Scenario: Place evidence has no authority to write
-- **WHEN** place evidence is available during categorization or sample review
-- **THEN** it cannot assign a category, create ledger rules from sample data, or trigger external requests/model writes
+- **WHEN** place evidence is available during categorization
+- **THEN** it cannot assign a category, or trigger external requests/model writes
 
 ### Requirement: Separate transaction type
-The system SHALL distinguish expense, income, Transfer, investment trade, contribution and unreviewed records before spending aggregation. Personal transfer SHALL be a reporting outcome only after an exact eligible pair is established. An unpaired Transfer SHALL remain an expense or expense offset, not income.
+The system SHALL distinguish expense, income, Transfer, investment trade, contribution and unreviewed records before spending aggregation. A row typed as Transfer SHALL be excluded from spending whether or not it pairs. An untyped row SHALL count by its sign until it pairs.
 
 #### Scenario: Correct a provisional transaction type
 - **WHEN** an imported transaction's sign-derived default does not match its actual purpose
@@ -282,33 +289,43 @@ The system SHALL distinguish expense, income, Transfer, investment trade, contri
 - **WHEN** an imported transaction has a normalized amount of zero
 - **THEN** it remains visibly unreviewed until the user assigns a type
 
-### Requirement: Review in a task-focused queue and detail workspace
-The redesigned Review screen SHALL provide a compact scannable queue and selected-item detail view rather than requiring every item to be fully expanded. Original description, proposed category, review reason and single-item confirmation SHALL be immediately available. Detailed merchant/location evidence and technical provenance SHALL be progressively disclosed without hiding essential warnings. Ledger and source-hash-bound sample workspaces SHALL be visibly distinct.
+### Requirement: Ask category questions in the inbox
+The inbox SHALL absorb the categorization queue, and Rules and rule inspection SHALL keep their own screen. A category question SHALL show the original description, details, proposed category and review reason with single-item confirmation immediately available, and SHALL disclose detailed evidence and technical provenance progressively without hiding essential warnings.
 
 #### Scenario: Inspect and confirm one item
-- **WHEN** the user opens an item, changes its choices and explicitly confirms it
+- **WHEN** the user opens a category question, changes its choices and explicitly confirms it
 - **THEN** the current choices are submitted without requiring bulk selection, while full original evidence remains accessible and protected exceptions are not silently accepted
 
-#### Scenario: Review samples rather than ledger records
-- **WHEN** the user switches between sample and ledger review
-- **THEN** the active source is explicit and drafts, selections and learning scope cannot leak between sources or sample hashes
+### Requirement: Hold category questions for known transfer patterns
+A category question SHALL appear as soon as its row is categorized, except for a known transfer pattern: a description that has paired as a transfer before, or that the owner marked as sometimes a transfer. Such a row SHALL wait until the 7 days around it are covered on the owner's other accounts and SHALL then get a category question only if it remains unpaired.
 
-### Requirement: Distinguish processed rows from review groups
-Progress SHALL identify processed transactions or sample rows separately from review-group counts. Grouping SHALL preserve every occurrence. Available proposals SHALL NOT be presented as confirmed decisions.
+#### Scenario: Known transfer pattern waits for coverage
+- **WHEN** a deposit whose description paired as a transfer before is imported and the owner's other account does not yet cover the 7 days around it
+- **THEN** no category question appears; once those days are covered and the deposit is still unpaired it gets a category question
 
-#### Scenario: Repeated purchases produce fewer review groups
-- **WHEN** a completed job processes 130 transactions represented by 80 review groups
-- **THEN** progress identifies 130 processed transactions separately from the 80 groups, all occurrences remain represented, and the interface does not imply that 50 transactions were skipped
+### Requirement: Categorize automatically after every import
+Categorization, including the local model when it is available, SHALL run automatically after every import with no manual job. When bounded attempts are exhausted, processing SHALL stop visibly and retrying SHALL remain an explicit action.
+
+#### Scenario: Import commits
+- **WHEN** an import commits
+- **THEN** rules, retrieval and the local model process the new rows without the owner starting a job, and the resulting questions appear in the inbox
+
+### Requirement: Distinguish processed rows from questions
+Progress SHALL identify processed transactions separately from question counts. Grouping SHALL preserve every occurrence. Available proposals SHALL NOT be presented as confirmed decisions.
+
+#### Scenario: Repeated purchases produce fewer questions
+- **WHEN** a completed run processes 130 transactions represented by 80 questions
+- **THEN** progress identifies 130 processed transactions separately from the 80 questions, all occurrences remain represented, and the interface does not imply that 50 transactions were skipped
 
 #### Scenario: Ready proposals are not confirmed decisions
-- **WHEN** a job produces ready proposals and groups needing a decision
-- **THEN** both counts are labeled as review groups, ready proposals remain unconfirmed until an explicit confirmation action, and groups needing a decision are not presented as unprocessed solely because their choices remain unresolved
+- **WHEN** a run produces ready proposals and questions needing a decision
+- **THEN** both counts are labeled as questions, ready proposals remain unconfirmed until an explicit confirmation action, and questions needing a decision are not presented as unprocessed solely because their choices remain unresolved
 
-### Requirement: Inspect purchases before confirming a review category
-The Review detail SHALL expose selected ledger purchases with imported date, account, exact signed native amount/currency and actual CAD value when established. Missing CAD value SHALL be explicit; expectations SHALL NOT be labeled actual CAD. Reads SHALL be bounded, paginated and revision/membership-bound, preserving distinct identical purchases and original evidence. Samples SHALL NOT expose ledger purchases; stale or unrelated responses SHALL NOT populate current details.
+### Requirement: Inspect purchases before answering a category question
+A category question's detail SHALL expose selected ledger purchases with imported date, account, exact signed native amount/currency and actual CAD value when established. Missing CAD value SHALL be explicit; expectations SHALL NOT be labeled actual CAD. Reads SHALL be bounded, paginated and revision/membership-bound, preserving distinct identical purchases and original evidence. Stale or unrelated responses SHALL NOT populate current details.
 
 #### Scenario: Judge a category using dates and amounts
-- **WHEN** the user selects a ledger review group containing repeated purchases
+- **WHEN** the user selects a ledger category question containing repeated purchases
 - **THEN** individual purchases and their dates, amounts and accounts are accessible before confirmation, with all occurrences reachable through pagination and original row disclosure
 - **AND** original cells expose retained time/context without inventing purchase timestamps
 
@@ -317,26 +334,26 @@ The Review detail SHALL expose selected ledger purchases with imported date, acc
 - **THEN** no transaction, proposal, rule, selection or category draft is changed and no model inference is triggered
 
 #### Scenario: Evidence changes or arrives late
-- **WHEN** a requested group revision is stale or a response arrives after the user switches group, page or source
-- **THEN** stale or unrelated purchases are not shown as current evidence and failures offer an explicit retry or queue reload
+- **WHEN** a requested question revision is stale or a response arrives after the user switches question, page or source
+- **THEN** stale or unrelated purchases are not shown as current evidence and failures offer an explicit retry or inbox reload
 
-### Requirement: Correct individual purchase categories within Review
-Each expanded ledger purchase SHALL offer a Category selector and explicit Save category action. Saving SHALL confirm only that transaction as a manual correction, without learning or changing siblings. Type, imported fields and other review fields SHALL be preserved. Group membership and stale selections SHALL be reconciled before later group confirmation. Conflicts and uncertain outcomes SHALL preserve drafts and require safe recovery. Samples SHALL NOT expose ledger editing.
+### Requirement: Correct individual purchase categories within a category question
+Each expanded ledger purchase SHALL offer a Category selector and explicit Save category action. Saving SHALL confirm only that transaction as a manual correction, without learning or changing siblings. Type, imported fields and other review fields SHALL be preserved. Group membership and stale selections SHALL be reconciled before later group confirmation. Conflicts and uncertain outcomes SHALL preserve drafts and require safe recovery.
 
 #### Scenario: Purchases in one group need different categories
-- **WHEN** the user saves Dining for one purchase and Shopping for another purchase in the same review group
+- **WHEN** the user saves Dining for one purchase and Shopping for another purchase in the same category question
 - **THEN** each category is stored as that transaction's manual correction, no sibling is changed, and no reusable rule is created even when the group's learning toggle is enabled
 
 #### Scenario: Category correction preserves other transaction fields
 - **WHEN** the user saves an individual purchase category
-- **THEN** transaction type, signed amount, imported date, description, account, raw source, regularity and optional group label remain unchanged; an unpaired Transfer remains eligible for pairing, while a paired Personal transfer, investment trade or contribution does not become spending
+- **THEN** transaction type, signed amount, imported date, description, account, raw source, regularity and optional group label remain unchanged; a typed Transfer, investment trade or contribution does not become spending
 
 #### Scenario: Confirm a group after individual corrections
 - **WHEN** the user saves individual categories and subsequently confirms the remaining group
 - **THEN** group membership is refreshed, stale single or bulk selections cannot authorize a write, and the previously corrected transactions retain their individual categories rather than receiving the group's category
 
 #### Scenario: Browse pages or receive delayed responses while editing
-- **WHEN** the user has unsaved purchase categories and changes transaction page, review group or source, or an earlier request completes late
+- **WHEN** the user has unsaved purchase categories and changes transaction page, category question or source, or an earlier request completes late
 - **THEN** drafts remain bound to their transaction and baseline, unrelated or newer drafts are preserved, and a late response cannot display or save a correction against another transaction or source
 
 #### Scenario: Another tab changes the purchase before saving
@@ -347,16 +364,16 @@ Each expanded ledger purchase SHALL offer a Category selector and explicit Save 
 - **WHEN** an individual category save loses its acknowledgment or returns an unverifiable result
 - **THEN** further conflicting saves and group confirmation remain blocked until saved state is reconciled, the request is not automatically replayed, and unrelated drafts remain intact
 
-### Requirement: Separate selection from confirmation and learning scope
-Bulk checkboxes SHALL select only, with a stable toolbar showing selected counts across pages and the existing selection limit. Single and bulk confirmation SHALL expose the applicable learning state: learning enabled visibly by default with a one-off opt-out, exact scope by default and separate unchecked branch consent. Selection, navigation and rendering SHALL NOT write decisions or broaden scope.
+### Requirement: Separate confirmation from learning scope
+Single and bulk answers SHALL expose the applicable learning state. "Remember for future imports" SHALL be on by default per merchant and off for a merchant whose past rows carry different categories, with exact scope by default and separate unchecked branch consent. Answering, navigating and rendering SHALL NOT write decisions or broaden scope.
 
-#### Scenario: Select across pages
-- **WHEN** the user selects ready items on different pages
-- **THEN** their source-bound selection persists with an accurate count, while unresolved exceptions remain visible and excluded from ready-only selection
+#### Scenario: Remember defaults follow past rows
+- **WHEN** one merchant's past rows carry a single category and another's carry different categories
+- **THEN** remembering is on by default for the first and off for the second, and an answer without remembering saves one decision per payment
 
 #### Scenario: Confirm and resolve off-page matches
 - **WHEN** a single or bulk confirmation learns an eligible reusable rule
-- **THEN** all waiting groups are re-evaluated under existing safeguards and the result distinguishes directly confirmed items from rule-resolved items, including off-page results
+- **THEN** all waiting questions are re-evaluated under existing safeguards and the result distinguishes directly confirmed items from rule-resolved items, including those elsewhere in the inbox
 
 ### Requirement: Preserve review drafts and recover consequential failures
 The UI SHALL key drafts and selections by source and stable item identity, retain baseline revisions, prevent duplicate in-flight submissions and preserve unrelated drafts and edits made after submission. Late fetch/mutation responses SHALL NOT replace newer state. Conflict and uncertain-write errors SHALL remain visible with recovery actions; the UI SHALL reconcile uncertain writes rather than automatically replay them.
@@ -439,28 +456,28 @@ Rule application and matching views SHALL have bounded stable pagination and ide
 - **WHEN** another correction or import changes inspection membership after its first page is loaded
 - **THEN** a later page either uses that exact snapshot or conflicts for refresh instead of silently mixing revisions
 
-#### Scenario: Inspect prepared-sample rules
-- **WHEN** a user inspects a prepared-sample rule
-- **THEN** the view contains only its source-hash-bound sample evidence, clearly labeled rather than presented as ledger transactions, and no ledger history leaks across sources
-
 ### Requirement: Detect explicit PayPal bank descriptions before model inference
-For eligible bank records, categorization SHALL identify the literal substring `paypal` case-insensitively in retained descriptions before model inference and offer an explained PayPal-transfer candidate. It SHALL NOT rely on fuzzy processor similarity, account names, generic payment words or amount/sign alone. PayPal-account merchant events SHALL remain outside this detector.
+For eligible bank records, categorization SHALL identify the literal substring `paypal` case-insensitively in the retained description or details before model inference, and treat the row as a candidate PayPal outgoing bank charge. It SHALL NOT rely on fuzzy processor similarity, account names, generic payment words or amount/sign alone, except where the inbox offers an exactly matching debit for a purchase with no charge found. PayPal-account merchant events SHALL remain outside this detector.
 
 #### Scenario: Case variants with the model unavailable
 - **WHEN** eligible bank descriptions contain `PAYPAL`, `PayPal` or `paypal` and the local model is unavailable
-- **THEN** each receives the same explained PayPal-transfer candidate without a model request or guessed merchant category
+- **THEN** each becomes a candidate charge without a model request or guessed merchant category
+
+#### Scenario: PayPal appears only in the details
+- **WHEN** a statement row's description is generic and its details text names PayPal
+- **THEN** the row is a candidate exactly as if the description had named PayPal
 
 #### Scenario: Processor name is absent
-- **WHEN** bank evidence contains only a generic payment/transfer description or a similar nonliteral processor spelling
+- **WHEN** bank evidence contains only a generic payment/transfer description and details, or a similar nonliteral processor spelling
 - **THEN** this detector does not identify it as PayPal merely from that evidence
 
 ### Requirement: Preserve authority and consent for PayPal candidates
-Explicit PayPal detection SHALL preserve protected/manual decisions, always-review controls and applicable confirmed-rule precedence. A candidate SHALL follow the existing acceptance/review boundary; before acceptance it SHALL NOT write type/category, trigger funding matching or create learned knowledge. Detection provenance SHALL identify the policy version and source context.
+Detection SHALL preserve protected/manual decisions, always-review controls and applicable confirmed-rule precedence. Detection alone SHALL NOT write a type or category or create learned knowledge. A link made automatically under the matching requirements SHALL NOT use a protected or manually typed row, SHALL be visible and undoable, SHALL NOT create learned knowledge, and SHALL NOT broaden any rule's scope. Detection provenance SHALL identify the policy version and source context.
 
 #### Scenario: Existing decision takes precedence
 - **WHEN** a literal PayPal description already has a protected decision or an applicable confirmed rule
 - **THEN** detection does not overwrite that authority, broaden its reuse scope or bypass an always-review requirement
 
-#### Scenario: Candidate has not been accepted
-- **WHEN** categorization displays an unaccepted PayPal-transfer candidate
-- **THEN** its display does not alter classifications, pair funding or create a reusable rule; the existing explicit confirmation and learning consent remain required
+#### Scenario: Candidate has not linked
+- **WHEN** a candidate charge has no unique matching PayPal purchase
+- **THEN** detection alters no classification and creates no reusable rule; the existing explicit confirmation and learning consent remain required for any category knowledge

@@ -15,7 +15,7 @@ The system SHALL offer a versioned PayPal CSV import into an explicitly selected
 The system SHALL automatically use matching source date, time and timezone to group PayPal evidence when row roles, currencies and exact amounts establish one consistent interpretation. Timestamp coincidence alone SHALL NOT resolve conflicting candidates. Transaction IDs SHALL NOT be assumed unique across lifecycle rows.
 
 #### Scenario: CAD purchase and funding
-- **WHEN** a completed CAD payment and a single same-timestamp CAD funding row have equal opposite signed amounts and consistent roles
+- **WHEN** a completed CAD payment and a single same-timestamp CAD incoming bank funds record have equal opposite signed amounts and consistent roles
 - **THEN** the app derives one merchant expense and one funding movement without an extra mandatory confirmation step
 
 #### Scenario: Foreign purchase with CAD conversion
@@ -30,7 +30,7 @@ The system SHALL automatically use matching source date, time and timezone to gr
 The system SHALL interpret PayPal type, status and related evidence together. Recognized authorizations, holds, voids and their supported bookkeeping sequences SHALL NOT become expenses. A pending funding status SHALL NOT invalidate an otherwise established completed purchase. Unsupported lifecycle combinations SHALL remain unresolved rather than being discarded.
 
 #### Scenario: Completed payment with pending bank funding
-- **WHEN** a supported completed payment has a consistent funding row whose status is Pending
+- **WHEN** a supported completed payment has consistent incoming bank funds whose status is Pending
 - **THEN** the purchase is recognized and funding remains separately tracked rather than dropping the purchase or treating funding as income
 
 #### Scenario: Authorization is completed or voided
@@ -47,6 +47,10 @@ The system SHALL block exact file replay per account and reconcile supported ove
 #### Scenario: Later export repeats activity with a new status
 - **WHEN** an overlapping export contains previously retained activity and additional lifecycle evidence
 - **THEN** the app retains the evidence and updates only supported derived interpretation without creating another economic occurrence or overwriting manual decisions
+
+#### Scenario: Overlapping export raises no question
+- **WHEN** a PayPal export overlaps an earlier export and the merged activity is readable
+- **THEN** the overlap is merged by counting identical rows without a preview warning or inbox question, and only a resulting unreadable group reaches the inbox
 
 #### Scenario: Cut-off export lacks required evidence
 - **WHEN** a group lacks evidence required to establish its meaning or exact CAD amount
@@ -81,12 +85,128 @@ The system SHALL retain raw source data, source row, mapping, account and eviden
 - **WHEN** a Wealthsimple record describes an ETF buy within a TFSA
 - **THEN** the record remains available and contributes zero to spending and new contributions
 
-### Requirement: Review duplicates
-The system SHALL block exact file replay for the same account and flag overlapping records for review; it SHALL preserve distinct identical purchases within a source file.
+### Requirement: Decide duplicates by coverage
+The system SHALL block exact file replay for the same account and decide duplicates by coverage, not by a per-row flag. Rows dated outside every earlier import's coverage SHALL import as they are; inside the overlap, identical rows SHALL be counted so that copies already stored are skipped, surplus copies are imported and stored rows the file lacks are kept. Only posted rows SHALL be counted. The preview SHALL report the overlap in words.
 
 #### Scenario: Repeated transit fares
-- **WHEN** a file contains two identical same-day fares
-- **THEN** both are offered for import, while matches against existing records are flagged and unchecked by default
+- **WHEN** a file contains two identical same-day fares dated outside any earlier coverage
+- **THEN** both are imported
+
+#### Scenario: Statement overlaps the previous import
+- **WHEN** a new file repeats 14 rows already stored for Sep 25 to 30 and adds one new row in that range
+- **THEN** the 14 are skipped, the new row is imported, and the preview says "14 already there, 1 new"
+
+#### Scenario: Surplus identical copies
+- **WHEN** the overlap holds three identical rows in the new file and two already stored
+- **THEN** two are skipped and one is imported
+
+#### Scenario: Stored row missing from the new file
+- **WHEN** a stored row inside the overlap is absent from the new file
+- **THEN** the stored row is kept
+
+#### Scenario: Declared range is wrong
+- **WHEN** an earlier import's declared range was too wide
+- **THEN** no row is lost; unmatched leftovers are imported rather than dropped
+
+#### Scenario: Identity and leftovers
+- **WHEN** rows inside the overlap share the same date, description and amount
+- **THEN** they count as identical, and rows that match no stored row are imported silently
+
+#### Scenario: Pending rows take no part
+- **WHEN** a dropped pending row has the same date, description and amount as a posted row in the new file
+- **THEN** the posted row is imported and the dropped row never counts
+
+### Requirement: Declare the dates each import covers
+Each import SHALL declare the date range it covers for its account, stored as date ranges and never as months. The preview SHALL show "This file covers <from> to <to>", prefilled from the first and last row dates and editable. A declared range SHALL stay editable after commit as a derived review field, not raw evidence. An import that predates this requirement SHALL get an inferred range, marked "inferred" and editable.
+
+#### Scenario: Prefilled range
+- **WHEN** a file's rows run from Sep 1 to Sep 30
+- **THEN** the preview shows "This file covers Sep 1 to Sep 30" and the owner can change either date before committing
+
+#### Scenario: Pending rows shorten the range
+- **WHEN** a file's last 7 days contain a pending row the owner marked dropped, the earliest dated Sep 26
+- **THEN** the prefilled range ends on Sep 25
+
+#### Scenario: Edit the range after commit
+- **WHEN** the owner corrects an import's covered range after commit
+- **THEN** only the derived coverage changes and the raw rows and source text stay unchanged
+
+#### Scenario: Older import has no declared range
+- **WHEN** an import from before coverage existed is shown on the Imports timeline
+- **THEN** its range comes from its first and last row dates and is marked "inferred"
+
+### Requirement: Close an account
+The system SHALL provide a Close account action that records a stop date. After that date the account SHALL count toward no month's completeness.
+
+#### Scenario: Close a card
+- **WHEN** the owner closes a card with stop date Oct 31
+- **THEN** months from November no longer need that card's coverage, and its earlier coverage is unchanged
+
+### Requirement: Show coverage on the Imports timeline
+The Imports screen SHALL show a timeline per account with covered ranges, inferred ranges marked, close dates and the holes between ranges. The stretch after an account's last import, up to today or its close date, SHALL be shown as a hole. The timeline SHALL show the same holes that the Overview month status names.
+
+#### Scenario: Gap between two statements
+- **WHEN** an account's imports cover Sep 15 to 25 and Oct 1 to 31
+- **THEN** the timeline shows a hole for Sep 26 to 30
+
+#### Scenario: Account has not been imported recently
+- **WHEN** an open account's last import ends Oct 15 and today is Oct 28
+- **THEN** the timeline shows Oct 16 to Oct 28 as a hole
+
+### Requirement: Drop pending charges at import
+The system SHALL drop pending charges at import; they are not money spent. The mapping SHALL offer an optional status column and a posted value, prefilled "posted". Without a status column the preview SHALL ask "Any of these still pending?" over the file's last 7 days, nothing ticked by default. The prefilled coverage SHALL end the day before the earliest dropped pending row, and the posted charge SHALL arrive in a later file with no pending-to-posted matching.
+
+#### Scenario: File has a status column
+- **WHEN** the mapping names a status column and rows with another value than posted appear
+- **THEN** those rows are dropped, counted in the preview as pending, and the covered range ends before the earliest of them
+
+#### Scenario: File has no status column
+- **WHEN** the owner previews a file without a status column
+- **THEN** the preview lists the last 7 days' rows under "Any of these still pending?" with none ticked, and ticked rows are dropped
+
+#### Scenario: Pending charge later posts
+- **WHEN** a later file contains the posted version of a dropped pending charge
+- **THEN** it imports as a normal row with no matching against the dropped row
+
+### Requirement: Map a details column
+The mapping SHALL offer an optional details column: one secondary text column per format, stored with each row and shown under the description. Every description check, including the PayPal mention test and rule matching, SHALL search the details as well. For the bank layout the details SHALL be the sub-description; for the chequing export they SHALL be `payee`, with `transaction_sub_type` as the description.
+
+#### Scenario: PayPal named only in the details
+- **WHEN** a statement row's details contain PayPal and its description does not
+- **THEN** the row is a candidate PayPal outgoing bank charge
+
+#### Scenario: Details shown with the description
+- **WHEN** a row has details
+- **THEN** the transaction and any inbox question show the details under the description
+
+### Requirement: Keep foreign-currency account rows as transactions
+Rows in an account kept in a foreign currency SHALL be ordinary transactions that retain their original amount and currency, so rules, categories, types and pairing apply to them. Their CAD value SHALL be derived as spending-and-proration specifies.
+
+#### Scenario: USD account row
+- **WHEN** a row of 20.00 USD is imported into an account kept in USD
+- **THEN** the transaction retains 20.00 USD and a rule or category can be applied to it
+
+#### Scenario: Missing daily rate
+- **WHEN** the rate for the row's date is unavailable under the rate-date policy
+- **THEN** the row's CAD value is unavailable rather than guessed, and the missing value is disclosed
+
+### Requirement: Recognize received personal PayPal payments
+The PayPal parser SHALL recognize personal payments received through PayPal, not only merchant payments, and keep their source rows. The inbox specifies the question they raise.
+
+#### Scenario: Friend sends money through PayPal
+- **WHEN** an imported PayPal export contains a completed personal payment received
+- **THEN** the parser reads it as a received payment, not as an unreadable group
+
+### Requirement: Read raw PayPal rows from the stored import text
+The system SHALL read raw PayPal rows back from the stored import text and SHALL NOT re-parse them from a file. The row index SHALL NOT be the lookup key for a row whose field spans several lines.
+
+#### Scenario: Show the raw rows of a group
+- **WHEN** an inbox question or Transactions detail shows a PayPal group's raw rows
+- **THEN** they come from the stored import text, and no source file is reopened
+
+#### Scenario: Multi-line field
+- **WHEN** a PayPal export holds a field that spans several lines
+- **THEN** the stored text still returns each row whole, and no row is cut or shifted by the line break
 
 ### Requirement: Validate PDF extraction
 The system SHALL support local PDF extraction with source-page provenance and reconciliation checks, routing uncertain extraction to review. Unsupported layouts SHALL fail visibly, never silently drop rows.
@@ -103,7 +223,7 @@ The system SHALL validate versioned Scotiabank, Amex and Wealthsimple mappings w
 - **THEN** the import asks for mapping review rather than silently applying an obsolete layout
 
 ### Requirement: Guide import through explicit review steps
-The redesigned Imports screen SHALL separate file/account selection, mapping, preview and explicit commit. It SHALL show field/row validation errors with recovery actions, preserve valid setup inputs after errors, and distinguish suspected historical overlaps from distinct identical rows within the file. Changing file, account or mapping SHALL invalidate an existing or in-flight preview before commit is available.
+The redesigned Imports screen SHALL separate file/account selection, mapping, preview and explicit commit, show field/row validation errors with recovery actions and preserve valid setup inputs after errors. The preview SHALL report overlap with earlier imports in words and SHALL NOT offer row checkboxes; unwanted rows are excluded later like any transaction. Changing file, account or mapping SHALL invalidate an existing or in-flight preview before commit is available.
 
 #### Scenario: Change mapping during preview
 - **WHEN** the user changes the source file, account, date format, column mapping or expense-sign convention while a preview is loaded or being requested
@@ -113,9 +233,17 @@ The redesigned Imports screen SHALL separate file/account selection, mapping, pr
 - **WHEN** preview rejects invalid source rows or mapping
 - **THEN** the screen explains the affected field or row, retains valid setup values and permits a corrected preview without writing a partial import
 
-#### Scenario: Commit reviewed selections
-- **WHEN** the user explicitly commits selected preview rows
+#### Scenario: Commit the previewed file
+- **WHEN** the user explicitly commits the preview
 - **THEN** duplicate protection and same-file identical-purchase semantics remain unchanged, the pending commit cannot be submitted twice, and an uncertain network result is reconciled before replaying a write
+
+#### Scenario: PayPal import has unreadable groups
+- **WHEN** a committed PayPal import leaves unreadable groups
+- **THEN** the screen shows a link to the inbox questions rather than the questions themselves
+
+#### Scenario: Refused file
+- **WHEN** the importer refuses a file for a bad row, an unsupported format or an exact re-import
+- **THEN** the error stays on this screen and no inbox question is created
 
 ### Requirement: Select or create a persistent import account
 Import setup SHALL let users select an existing account or explicitly create and select a new account with a stable ID. Creation SHALL persist independently of importing a file. Exact duplicate names SHALL NOT create duplicate accounts. Loading, empty and failed account-list states SHALL be distinguishable, and uncertain creation outcomes SHALL be reconciled before retrying.
@@ -214,11 +342,11 @@ Supported pending or completed authorizations SHALL remain bookkeeping when uniq
 - **THEN** the contradiction remains unresolved and is explained rather than being excluded solely because the row is labeled authorization
 
 ### Requirement: Establish CAD cost from explicit linked evidence
-A foreign PayPal merchant event SHALL require uniquely linked authoritative CAD evidence before contributing a CAD amount. Supported conversion evidence SHALL establish the foreign cancellation and exact CAD value. Foreign funding alone, a displayed exchange-rate field or a similar numeric bank amount/date SHALL NOT justify an invented CAD value.
+A foreign PayPal merchant event SHALL require uniquely linked authoritative CAD evidence before contributing an actual CAD amount, with estimate rules as income-and-savings specifies. Supported conversion evidence SHALL establish the foreign cancellation and exact CAD value. Foreign funding alone, a displayed exchange-rate field or a similar numeric bank amount/date SHALL NOT justify an invented CAD value.
 
 #### Scenario: Purchase and card funding are both foreign currency
 - **WHEN** a completed foreign purchase is funded in that same foreign currency without authoritative linked CAD evidence
-- **THEN** a uniquely supported native-currency purchase and its incoming bank funds can be recognized without inventing CAD value; unavailable CAD valuation remains a separate actionable condition and funding is not another purchase
+- **THEN** a uniquely supported native-currency purchase and its incoming bank funds can be recognized without inventing CAD value; when the funding account is kept in that currency the purchase counts at that day's Bank of Canada rate, marked "converted", with no question, and funding is not another purchase
 
 #### Scenario: Later retained evidence establishes CAD value
 - **WHEN** additional evidence uniquely establishes the missing CAD conversion for a retained foreign event
@@ -236,12 +364,16 @@ The system SHALL preserve native purchase and movement amounts with explicit cur
 - **THEN** a revision-bound preview and explicit confirmation identify affected records and reports before derived changes, preserving original source values and protected decisions
 
 ### Requirement: Calculate account-specific expected charges
-The system SHALL retain explicitly configured effective-dated conversion rules tied to stable funding-account identities. Rules SHALL identify billing currency, dated exchange-rate source and direction, rate-date policy, conversion fee and rounding. Expected charges SHALL be calculated separately for each eligible account in its billing currency using exact decimal or rational arithmetic. Missing or conflicting rules/rates SHALL require review, not guessed defaults.
+The system SHALL retain explicitly configured effective-dated conversion rules tied to stable funding-account identities. Rules SHALL identify billing currency, dated exchange-rate source and direction, rate-date policy, conversion fee and rounding. Expected charges SHALL be calculated separately for each eligible account in its billing currency using exact decimal or rational arithmetic. With no rule the Bank of Canada rate SHALL apply; a missing rate or rule conflict SHALL mean no estimate.
 
 #### Scenario: Account applies a percentage conversion fee
 - **WHEN** a foreign purchase is expected to be converted to CAD by an account configured with a 2.5 percent fee
 - **THEN** the expected amount uses the dated foreign-to-CAD rate multiplied by 1.025, records the applied rule/rate/date, and is labeled expected rather than an actual posted cost
 - **AND** the calculation applies the account rule's rounding without binary floating-point financial arithmetic
+
+#### Scenario: Account has no FX rule
+- **WHEN** a foreign purchase could have been paid by an account with no entered FX rule
+- **THEN** its "about" estimate uses the dated Bank of Canada rate alone, with no fee, as ADR 0018 decides
 
 #### Scenario: Account is charged in the purchase currency
 - **WHEN** the account's billing currency matches the purchase and no applicable conversion is evidenced or configured
@@ -249,12 +381,12 @@ The system SHALL retain explicitly configured effective-dated conversion rules t
 
 #### Scenario: Rate is unavailable for the required date
 - **WHEN** the applicable rule cannot obtain its required rate from retained local data under its explicit date policy
-- **THEN** expected conversion remains unavailable and the case requires review; the system does not silently select another date or infer a rate from an arbitrary nearby transaction
+- **THEN** expected conversion remains unavailable and the inbox asks "What did X cost in CAD?"; the system does not silently select another date or infer a rate from an arbitrary nearby transaction
 
 #### Scenario: Purchase date the Bank did not publish
 - **WHEN** a purchase date is on or before the latest stored Bank of Canada observation date but has no observation, and a published observation exists within the seven calendar days before it
 - **THEN** the expected conversion uses the most recent preceding published observation and records the requested date, the actual rate date and that a preceding day was used
-- **AND** when the preceding observation is more than seven calendar days earlier the rate is unavailable and the case requires review
+- **AND** when the preceding observation is more than seven calendar days earlier the rate is unavailable and the inbox asks "What did X cost in CAD?"
 
 #### Scenario: Purchase date after the latest stored observation
 - **WHEN** a purchase date is after the latest stored observation and every weekday since that observation through the purchase date is a weekend or an official Bank of Canada holiday that applies to its Ottawa Head Office
@@ -277,7 +409,7 @@ Supported PayPal conversion records SHALL remain retained and linked to their ec
 - **THEN** the actual CAD amount supplies the purchase's CAD cost while the expected value, difference and conversion evidence remain inspectable
 
 ### Requirement: Account for every retained PayPal row
-Interpretation SHALL retain each source row as economic, movement, bookkeeping or explicitly unresolved evidence. Unknown types, incompatible amounts/statuses and competing relationships SHALL NOT be silently discarded to force success. Different lifecycle roles SHALL NOT require identical transaction IDs, and repeated IDs SHALL NOT erase distinct evidence.
+Interpretation SHALL retain each source row as economic, movement, bookkeeping or explicitly unresolved evidence. Unknown types, incompatible amounts/statuses and competing relationships SHALL NOT be silently discarded to force success. Different lifecycle roles SHALL NOT require identical transaction IDs, and repeated IDs SHALL NOT erase distinct evidence. The inbox specifies how unresolved groups are asked about.
 
 #### Scenario: Unknown row accompanies a familiar layout
 - **WHEN** an otherwise familiar group also contains a row whose economic role cannot be established
@@ -296,7 +428,7 @@ Versioned reprocessing SHALL reconsider retained unresolved evidence without fil
 
 #### Scenario: Reprocessing is repeated
 - **WHEN** the same retained evidence is reprocessed again without new facts
-- **THEN** event counts, exact amounts, occurrence identities and notifications remain stable rather than accumulating duplicates
+- **THEN** event counts, exact amounts, occurrence identities and inbox questions remain stable rather than accumulating duplicates
 
 #### Scenario: Manual or linked state changes during reprocessing
 - **WHEN** a manual decision or allocation/recurrence relationship changes after the reprocessing baseline was established

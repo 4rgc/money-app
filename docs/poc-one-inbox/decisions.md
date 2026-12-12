@@ -113,6 +113,18 @@ Terms follow [GLOSSARY.md](../../GLOSSARY.md): *incoming bank funds* is PayPal's
 - **S25** [inbox] (#37) Older owner decisions are not copied anywhere: a row with a manual override, typed transfer or contribution, type rule, allocation, recurring charge, manual link or live confirmed rule counts as answered. It cannot be undone from the inbox, but an answer given over it can be undone back to it. Stored automatic currency matches and pairs stay until the new matching rules replace them (disclosed once, as S16), and each can be undone singly, reversing what it changed on the bank row.
 - **S26** [imports, inbox] (#36) Reprocessing stays explicit and previewed. Answers key to transaction ids and PayPal group ids, never event keys. A purchase whose event key changes is rebound to its existing transaction when the group has exactly one earlier event of the same kind and amount (fixing today's duplicate merchant transaction); groups with an unreadable-group answer are skipped; answers that no longer fit are suspended and their questions reopen. The preview lists rebinds and reopened questions first.
 
+## Spec gaps approved by the owner (2026-12-12)
+
+The agent filled these in while writing the specs; a provenance audit found no decision behind them, and the owner approved them as written.
+
+- **S27** [matching] Every percentage limit is compared on integer cents without rounding, boundary included: |difference| × 100 ≤ percent × expected. This covers the 3% card limit (F3), the 5% near-charge offer (P5) and the repayment limit (R2), where the 3% is taken of each expense's share.
+- **S28** [matching] "Within 3 days" (F3) means within 72 hours, inclusive, when both records carry usable timezone-aware timestamps, and otherwise within 3 source calendar days, inclusive, with date-only precision disclosed and no time invented.
+- **S29** [matching, overview] Foreign-currency gaps (F2, F7):
+  - When a row's daily Bank of Canada rate is missing, its CAD value is unavailable and disclosed, never guessed.
+  - When the rate a card-converted estimate needs is missing, the estimate is unavailable and the inbox asks "What did X cost in CAD?".
+  - A PayPal purchase paid from an account kept in that currency counts at that day's Bank of Canada rate, marked "converted", with no question.
+  - A USD purchase paid from a USD account counts once, at the converted amount of the account row.
+
 ## Facts the decisions rest on
 
 - Sample runs ([#20](https://github.com/4rgc/money-app/issues/20), [#21](https://github.com/4rgc/money-app/issues/21)): both bank files and PayPal import; the card export is refused (date format); the chequing export needs a non-merchant description. Nothing is typed at import, so funding matching has no candidates until classification. The samples exercise almost none of the hard PayPal cases.

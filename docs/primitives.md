@@ -7,6 +7,7 @@ The building blocks of the app. Before adding or changing code, find the primiti
 - **Schema and migrations**: `money/schema.py`. Versioned SQLite schema; every change is one atomic migration. adrs: [0013]
 - **Ledger**: `money/ledger.py`, `money/tabular.py`. CSV/TSV preview and commit, retained raw rows, review fields, report totals in signed CAD cents. adrs: [0002, 0004, 0005]
 - **Accounts**: `money/accounts.py`. Stable account IDs and creation receipts. adrs: [0010]
+- **Income categories**: `money/income_categories.py`. Stored list seeded by migration (Salary, Interest, Gift, Other income) with add and rename. adrs: [0013]
 - **HTTP adapter**: `money/server.py`. Loopback-only transport validation and routing; delegates every financial rule. adrs: [0001, 0002]
 - **Normalization**: `money/normalization.py`. Deterministic, versioned description variants. adrs: [0005]
 - **Categorization pipeline**: `money/categorization.py`, `money/categorization_jobs.py`. Staged proposals, grouped review, acceptance. adrs: [0006, 0010]

@@ -1,0 +1,32 @@
+# Paths that decide what runs in CI or on the owner's machine, or that steer agents. With "Require review from
+# Code Owners" on main, a PR touching any of them needs the owner's approval. Apps can't be code owners, so the
+# review agents can't approve these. That keeps the `approvals` check honest: a PR can only fake a check with
+# workflow code that isn't on main, and that code would be in its own diff. Keep this list in step with the
+# owner-only pattern in .github/workflows/pr-gates.yml.
+/.github/            @4rgc
+/.githooks/          @4rgc
+/.claude/            @4rgc
+/.agents/            @4rgc
+/scripts/            @4rgc
+/AGENTS.md           @4rgc
+/CLAUDE.md           @4rgc
+/.nvmrc              @4rgc
+/.npmrc              @4rgc
+/.mcp.json           @4rgc
+/requirements*.txt   @4rgc
+/pyproject.toml      @4rgc
+/package.json        @4rgc
+/package-lock.json   @4rgc
+/frontend/package.json       @4rgc
+/frontend/package-lock.json  @4rgc
+.gitignore           @4rgc
+.gitattributes       @4rgc
+vite.config.*        @4rgc
+vitest.config.*      @4rgc
+playwright.config.*  @4rgc
+eslint.config.*      @4rgc
+postcss.config.*     @4rgc
+tailwind.config.*    @4rgc
+babel.config.*       @4rgc
+webpack.config.*     @4rgc
+rollup.config.*      @4rgc

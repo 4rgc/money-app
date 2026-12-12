@@ -1,38 +1,42 @@
 ## ADDED Requirements
 
-### Requirement: Explicitly reconcile categorized bank PayPal expenses
-The system SHALL preview and explicitly confirm an existing bank Expense and established PayPal purchase/funding relationship as one atomic correction. Exact opposite CAD funding, different accounts, inclusive seven-day and complete-pool mutual unique-closest policy SHALL apply. Raw imports, identities and unrelated decisions SHALL remain unchanged. Ambiguous, missing or linked evidence SHALL NOT be forced into a match.
+### Requirement: Link PayPal purchases to their bank charges when unambiguous
+A statement row whose description or details mention PayPal SHALL be a candidate PayPal purchase outgoing bank charge; amount alone SHALL NOT qualify. The unique exact opposite of a purchase's incoming bank funds, within 7 days and nearest on both sides, SHALL link automatically once the purchase stops waiting, unless the owner protected or typed it by hand. A tie, or such a candidate, SHALL ask "Which charge paid for X?" listing the row. Undo is as the inbox specifies.
 
 #### Scenario: Existing merchant rule left the bank entry as an expense
-- **WHEN** a categorized bank PayPal expense has one eligible imported purchase/funding counterpart and the user confirms its current preview
-- **THEN** the bank retains category metadata but becomes matched PayPal funding, the merchant purchase supplies spending once, and all changes and an exact-operation receipt commit together
+- **WHEN** a PayPal purchase outgoing bank charge categorized by an earlier rule has one exact opposite counterpart within 7 days and its purchase is no longer waiting
+- **THEN** the charge links as funding, the PayPal purchase supplies the spending once, and the link appears in Handled for you
 
-#### Scenario: Protected bank classification requires explicit inclusion
-- **WHEN** the selected bank entry has a protected manual decision
-- **THEN** the correction requires specific acknowledgment for that bank entry and does not authorize changes to protected merchant metadata or unrelated manual history
+#### Scenario: Competing candidates
+- **WHEN** two candidates tie for the nearest date or competing purchases claim one charge
+- **THEN** the system links neither and asks "Which charge paid for X?" listing the charges
 
-#### Scenario: Competing candidates or changed state
-- **WHEN** candidates tie, financial relationships conflict or the workspace/rule/review baseline changes after preview
-- **THEN** the operation refuses the correction without partial changes or arbitrary matching
+#### Scenario: Charge is already linked
+- **WHEN** a candidate charge is already linked to another purchase
+- **THEN** it is not offered or linked again
 
-### Requirement: Reconcile PayPal funding with bank-side PayPal transfers
-The system SHALL classify bank activity identified as PayPal through accepted rules or explicit review as PayPal transfers. Funding matches SHALL require exact opposite non-zero CAD cents, different owned accounts and bank dates within seven calendar days either side of the PayPal funding date. The closest eligible date SHALL take priority; only a unique closest match in both directions SHALL pair. Each movement SHALL match at most once.
+#### Scenario: Protected or typed row is the unique candidate
+- **WHEN** the only exact opposite charge was typed or categorized manually by the owner, or carries a protected decision
+- **THEN** nothing links automatically and the purchase asks "Which charge paid for X?" with that charge listed
+
+### Requirement: Match PayPal funding to the right statement row
+Funding matches SHALL require exact opposite non-zero CAD cents, different owned accounts and bank dates within seven calendar days either side of the PayPal funding date. The closest eligible date SHALL take priority; only a unique closest match in both directions SHALL link. Each movement SHALL match at most once, and links SHALL be re-derived on every import so import order does not matter.
 
 #### Scenario: Match PayPal and bank imports in either order
-- **WHEN** both a bank-side PayPal transfer and its uniquely eligible PayPal funding counterpart are available
-- **THEN** reconciliation runs regardless of import order and excludes both funding legs from spending and income while retaining the merchant purchase as spending
+- **WHEN** both a PayPal purchase outgoing bank charge and its uniquely eligible PayPal funding counterpart are available
+- **THEN** matching runs regardless of import order and excludes both funding legs from spending and income while retaining the merchant purchase as spending
 
 #### Scenario: Understood funding awaits bank evidence
-- **WHEN** the app understands a PayPal funding movement but no eligible bank counterpart has been imported
-- **THEN** it remains in a visible pending-match state without inventing a bank transaction; ordinary exact-CAD pending matching is not a processing error, while the account-based expected-value path exposes its separately required matching review
+- **WHEN** the app understands a PayPal funding movement but an account that could have paid it does not yet cover its dates
+- **THEN** the purchase is waiting and listed as waiting for a file, without inventing a bank transaction and without a processing error
 
 #### Scenario: Closest eligible bank posting wins
-- **WHEN** multiple exact-CAD candidates in eligible accounts fall within the inclusive seven-calendar-day window and one is uniquely closest in both directions
-- **THEN** the closest candidate is matched rather than leaving the relationship unresolved merely because farther candidates exist
+- **WHEN** multiple exact-CAD candidates fall within the inclusive seven-calendar-day window and one is uniquely closest in both directions
+- **THEN** the closest candidate is linked rather than leaving the relationship unresolved merely because farther candidates exist
 
 #### Scenario: Equally close counterparts remain indistinguishable
 - **WHEN** eligible candidates tie for the smallest absolute calendar-day distance or competing movements prevent a unique closest relationship
-- **THEN** the affected relationship remains unresolved, no candidate is chosen arbitrarily and an unresolved-processing notification identifies the conflict
+- **THEN** no candidate is chosen arbitrarily and the inbox asks "Which charge paid for X?"
 
 #### Scenario: Keep source dates when comparing bank activity
 - **WHEN** the app compares a PayPal funding date with a bank's date-only posting
@@ -49,81 +53,66 @@ The system SHALL retain ordinary imported income/deposit classification and exis
 - **WHEN** the user has ordinary deposits and existing manually classified Contribution or investment-trade records but no payroll profile
 - **THEN** spending and future category budgets remain usable, imported classifications are retained and the excluded records do not become consumption
 
-### Requirement: Distinguish Transfer from Personal transfer
-A `Transfer` SHALL mean a possible movement, not a proven personal one. Only a paired `Personal transfer` between different owned accounts SHALL be excluded from expenses and income. Until paired, negative Transfers SHALL be expenses and positive Transfers SHALL offset expenses, defaulting to Other; neither is income. Category remains editable, and unmatched Transfers remain reviewable without requiring a counterpart.
+### Requirement: Settle typed transfers by their type
+A row typed as a transfer by a rule or the owner SHALL be excluded from spending with no question, whether or not it pairs and whatever account it points to; a contribution likewise. An untyped row SHALL count by its sign as an expense or income until it pairs, an uncategorized expense counting as Uncategorized; a paired row SHALL be a transfer. Transactions SHALL mark an unpaired typed transfer "no matching row found". Card payments MAY be typed on both sides the same way.
 
-#### Scenario: Keep an unpaired outgoing Transfer in expenses
-- **WHEN** a negative signed amount is confirmed as Transfer and no eligible opposite-signed leg exists in another owned account
-- **THEN** it remains an editable Transfer and an expense in Other by default, appears in the Transfers review queue, and is not treated as a proven Personal transfer
+#### Scenario: Row typed as a transfer without a pair
+- **WHEN** a rule types a debit as a transfer and no opposite row exists in another owned account
+- **THEN** it is excluded from spending with no question and Transactions marks it "no matching row found"
 
-#### Scenario: Keep an unpaired incoming Transfer as an expense offset
-- **WHEN** a positive signed amount is confirmed as Transfer and no eligible opposite-signed leg exists in another owned account
-- **THEN** it remains an editable Transfer and reduces expenses in Other by default, is not counted as income, and appears in the Transfers review queue
+#### Scenario: Typed row that does pair
+- **WHEN** a row typed as a transfer pairs with an opposite row
+- **THEN** it stays excluded from spending, settled by its type, and the pair is shown
 
-#### Scenario: Preserve Transfer review while no match exists
-- **WHEN** no eligible counterpart is ever imported
-- **THEN** the record remains an editable unpaired Transfer in the Transfers review queue and its expense or expense-offset treatment remains in effect without a permanent classification lock
+#### Scenario: Untyped row counts by sign
+- **WHEN** an untyped debit has no pair
+- **THEN** it counts as an Uncategorized expense, and an untyped credit counts as income until it pairs or is answered
 
-#### Scenario: Preserve previously confirmed Transfer history
-- **WHEN** the new Personal transfer distinction is introduced to a ledger with previously confirmed Transfer records
-- **THEN** migration or compatibility behavior does not silently reinterpret those records or change their historical report totals
+#### Scenario: Card payment typed on both sides
+- **WHEN** a card payment is typed as a transfer on both the chequing and card sides
+- **THEN** both are excluded from spending with no question
 
-### Requirement: Pair only exact opposite-signed Transfers
-The system SHALL pair only non-zero Transfer legs with equal absolute integer CAD cents, opposite signs and different owned accounts. Each leg can pair once. The system SHALL pair a unique exact candidate automatically and SHALL NOT choose arbitrarily among collisions. Collision handling remains open.
+#### Scenario: Previously confirmed Transfer records
+- **WHEN** this behavior meets a ledger with past rows confirmed as Transfer that never paired
+- **THEN** they stop counting as spending, past months are recomputed, and Handled for you shows one entry such as "6 past transfers no longer count as spending (-$1,240.00)" linking to those rows in Transactions; raw records are unchanged
 
-#### Scenario: Pair a unique exact opposite-signed amount
-- **WHEN** a newly confirmed Transfer has exactly one unpaired, opposite-signed Transfer candidate with the same absolute integer CAD cents in a different owned account
-- **THEN** the two legs become a Personal transfer for reporting and are excluded from expenses and income, while their raw records and signed amounts remain unchanged
+### Requirement: Pair opposite rows between the owner's accounts automatically
+Untyped rows SHALL pair automatically when their amounts are exactly opposite, they belong to two of the owner's accounts, they are within 7 days of each other, each is the other's only candidate and both dates are covered. A paired row SHALL be a transfer whatever its description. A typed row SHALL NOT be re-decided by pairing; when one does pair, the pair SHALL stand. Pairs SHALL be visible and undoable, as the inbox specifies.
 
-#### Scenario: Recheck earlier unmatched Transfers
-- **WHEN** a Transfer is imported and confirmed after a potential opposite-signed leg from another owned account was already left unpaired
-- **THEN** the new Transfer is checked against eligible existing unpaired Transfers and a unique exact match becomes a Personal transfer
+#### Scenario: Pair a unique exact opposite
+- **WHEN** a 500.00 debit in chequing and a 500.00 credit in savings are 2 days apart and neither has another candidate
+- **THEN** they become a transfer whatever their descriptions, are excluded from expenses and income, and keep their raw records and signed amounts
 
-#### Scenario: Never pair a leg more than once or within one account
-- **WHEN** pairing is evaluated
-- **THEN** a leg can belong to at most one pair, the two legs must belong to different owned accounts, and a same-account or already-paired leg is ineligible
+#### Scenario: Other account does not cover the dates
+- **WHEN** the 7 days around a row are not all covered on the other account
+- **THEN** the row counts by its sign until it pairs
 
-#### Scenario: Leave an exact-amount collision without an arbitrary pair
-- **WHEN** more than one eligible opposite-signed Transfer candidate has the same exact absolute amount
-- **THEN** the system does not choose an arbitrary candidate; collision resolution remains an open product decision, with no additional mandatory user action introduced by this requirement
+#### Scenario: Collision leaves rows unpaired
+- **WHEN** more than one candidate has the same exact opposite amount
+- **THEN** nothing pairs and the inbox asks nothing
 
-### Requirement: Keep all unmatched Transfers reviewable
-The Review Transfers tab SHALL list every unpaired Transfer. Users SHALL be able to edit its expense category without removing Transfer identity or eligibility for later pairing.
+#### Scenario: More than seven days apart
+- **WHEN** two otherwise matching rows are 8 days apart
+- **THEN** they do not pair
 
-#### Scenario: Review an unpaired Transfer
-- **WHEN** a Transfer has no eligible opposite-signed leg in another owned account
-- **THEN** it appears in the Review Transfers tab and its expense category can be edited while it remains eligible for later pairing
+#### Scenario: Typed row stands
+- **WHEN** a row typed by the owner as a contribution has an exact opposite in another account
+- **THEN** pairing does not change its type, and if the two pair, the pair stands
 
-### Requirement: Attempt pairing when Transfer classification is accepted
-When a saved rule or accepted local categorization classifies a transaction as Transfer, or the user confirms Transfer in Review, the system SHALL immediately check for an exact opposite-signed leg in another owned account. An unaccepted model proposal SHALL NOT write or trigger pairing.
-
-#### Scenario: Accepted saved-rule Transfer pairs with an existing leg
-- **WHEN** an import receives a Transfer classification from a saved rule and an exact opposite-signed leg is already unpaired in another owned account
-- **THEN** the system immediately attempts pairing and makes a unique match a Personal transfer
-
-#### Scenario: Accepted local categorization triggers pairing
-- **WHEN** local categorization accepts Transfer for a transaction and an exact opposite-signed leg is already unpaired in another owned account
-- **THEN** the system immediately attempts pairing and makes a unique match a Personal transfer
-
-#### Scenario: User-confirmed Transfer pairs with an existing leg
-- **WHEN** the user confirms a Transfer in Review and an exact opposite-signed leg is already unpaired in another owned account
-- **THEN** the system immediately attempts pairing and makes a unique match a Personal transfer
+### Requirement: Re-derive pairs when rows arrive or are typed
+Pairing SHALL be re-derived on every import and whenever a row is typed as Transfer by a saved rule, accepted local categorization or the owner, so import order does not matter. An unaccepted model proposal SHALL NOT write or trigger pairing.
 
 #### Scenario: Sequential imports are checked in either order
-- **WHEN** two accounts' matching Transfers are imported sequentially in either account order
-- **THEN** classification of the later leg immediately checks the earlier unmatched leg and pairs the unique exact match
+- **WHEN** two accounts' matching rows are imported sequentially in either account order
+- **THEN** the later import pairs the unique exact match once both dates are covered
+
+#### Scenario: Accepted classification pairs with an existing leg
+- **WHEN** a saved rule, accepted local categorization or the owner types a row as Transfer and an exact opposite leg is unpaired in another owned account
+- **THEN** pairing is re-derived and a unique match becomes a transfer
 
 #### Scenario: Unaccepted proposal does not pair or write
-- **WHEN** a local model proposes Transfer but the proposal has not been accepted by an eligible saved rule or user confirmation
+- **WHEN** a local model proposes Transfer but no rule or owner has accepted it
 - **THEN** the proposal alone does not change transaction type or trigger pairing
-
-#### Scenario: Review every unpaired Transfer
-- **WHEN** one or more Transfers remain unmatched
-- **THEN** the Review Transfers tab lists each unpaired leg and permits category editing without removing Transfer identity or eligibility for later pairing
-
-#### Scenario: Record a friend's repayment as an expense offset
-- **WHEN** the user classifies a positive repayment from a friend as Transfer, assigns it Dining, and there is no opposite-signed leg in another owned account
-- **THEN** it remains an unpaired Transfer that offsets Dining expenses, is not income or a Personal transfer, and remains eligible for later pairing
 
 ### Requirement: Validate foreign-purchase funding against derived CAD value
 CAD funding for an established foreign PayPal purchase SHALL be validated against its evidenced CAD cost, not its foreign numeric amount. Consistent pending funding SHALL remain eligible under the supported completed-purchase policy. Bank matching SHALL retain exact opposite CAD cents, different accounts, the inclusive seven-day window and mutual unique-closest selection.
@@ -143,59 +132,120 @@ Supported PayPal card withdrawals, including `General Card Withdrawal`, SHALL be
 - **WHEN** a completed CAD refund and opposite completed card withdrawal establish a supported relationship
 - **THEN** the refund remains a merchant offset while the withdrawal is tracked separately without adding spending, income or another refund
 
-### Requirement: Reconcile detected bank-side PayPal candidates only after acceptance
-Literal bank-description detection SHALL identify a PayPal-transfer candidate without pairing or changing financial treatment before acceptance. Acceptance through existing confirmed-rule or explicit-review authority SHALL invoke the established funding matching policy. Identification alone SHALL NOT exclude provisional bank spending or invent the underlying merchant category.
+### Requirement: Wait for coverage before concluding that no charge was found
+A PayPal purchase SHALL be waiting while some open account that could have paid it does not cover the 7 days on either side of its date. An account could have paid only if it is open, kept in CAD, and has ever had an outgoing bank charge that mentions PayPal. Once every such account covers those days and nothing links, the purchase SHALL be "no charge found", which counts at PayPal's CAD amount and is silent unless the inbox has candidates to offer, as the inbox specifies.
 
-#### Scenario: Detected candidate is still unconfirmed
-- **WHEN** a bank description produces a PayPal-transfer candidate that has not been accepted
-- **THEN** no type/category write or funding match occurs merely from detection and existing provisional treatment remains unchanged
+#### Scenario: Statement ends before the purchase window closes
+- **WHEN** a card that has paid PayPal before has a statement ending 3 days after a purchase
+- **THEN** the purchase is waiting, an exact charge in the file does not link yet, and the purchase counts at PayPal's amount
 
-#### Scenario: Accepted candidate has no funding counterpart
-- **WHEN** a detected bank-side movement is accepted as PayPal transfer but no uniquely eligible funding counterpart exists
-- **THEN** its provisional spending and applicable overlap warnings remain visible instead of treating identification as proof of reconciliation
+#### Scenario: Every account covers the window
+- **WHEN** every account that could have paid covers 7 days either side and no charge matches
+- **THEN** the purchase becomes no charge found without a question
 
-### Requirement: Reconcile account-based expected charges only when uniquely eligible
-The account-based path SHALL compare each compatible owned account's expected charge with its outgoing bank charges in the same billing currency. Automatic reconciliation SHALL require exactly one compatible charge within an inclusive one-day window and strictly less than 50 cents absolute amount difference in the charged currency. The charge SHALL be eligible, unused and free of competing purchase claims. Protected or linked conflicts SHALL require review.
+#### Scenario: Foreign-currency account cannot have paid
+- **WHEN** an account is kept in a foreign currency
+- **THEN** it does not make a CAD purchase wait
 
-#### Scenario: One compatible CAD charge meets both limits
-- **WHEN** exactly one compatible unused CAD charge is within one day and differs from its account-specific expected value by less than C$0.50 without a competing purchase claim
-- **THEN** the eligible relationship can reconcile automatically without requiring the user to select an otherwise unique match
+### Requirement: Link only after a purchase stops waiting
+Every automatic link, CAD matches included, SHALL wait until the purchase has stopped waiting. A card paying PayPal for the first time SHALL make nothing wait, and its charge SHALL still link when its statement arrives. A PayPal purchase after a close date that no imported account paid SHALL read "paid from an account you don't import".
 
-#### Scenario: No charge or multiple charges meet the limits
-- **WHEN** zero or more than one compatible charge falls within both automatic limits
-- **THEN** no automatic match is saved and an actionable notification opens current matching review; the closest candidate is not automatically chosen merely because it ranks first
+#### Scenario: A new card pays PayPal for the first time
+- **WHEN** a card with no earlier PayPal-mentioning charge is imported after a purchase
+- **THEN** the purchase was not waiting for it, and the card's charge links when it is present and matches
 
-#### Scenario: Threshold is measured in the charged currency
-- **WHEN** the outgoing account charge is denominated in USD rather than CAD
-- **THEN** its expected and actual values are compared in USD with a strict US$0.50 threshold, not by comparing USD and CAD numeric amounts
+#### Scenario: Exact charge in an incomplete statement
+- **WHEN** an exact opposite charge is present but a card that could have paid does not yet cover the 7 days around the purchase
+- **THEN** nothing links yet
 
-#### Scenario: One charge is claimed by two purchases
-- **WHEN** a charge qualifies for multiple purchases even though each purchase individually sees only that charge
-- **THEN** neither relationship is automatically established and the competing claims remain reviewable
+#### Scenario: Purchase after a close date
+- **WHEN** a PayPal purchase falls after an account's close date and no imported account paid it
+- **THEN** it reads "paid from an account you don't import"
 
-#### Scenario: Compatible charge has protected or linked decisions
-- **WHEN** an otherwise compatible outgoing charge has conflicting protected decisions or allocation/recurrence relationships
-- **THEN** the charge remains in ambiguity checks and requires review rather than being silently excluded to manufacture uniqueness or having its decisions overwritten
+### Requirement: Link card-converted purchases only when one near charge qualifies
+A card-converted purchase SHALL count at an estimate marked "about" until its charge links: the card's FX rule prediction when one exists, else the Bank of Canada rate alone. It SHALL link automatically only when it has stopped waiting, exactly one PayPal-mentioning charge is within 3 days and 3 percent of the estimate, both limits inclusive, and no other purchase claims that charge. Otherwise the inbox SHALL ask "Did this charge pay for X?". The linked charge SHALL supply the CAD that counts.
 
-### Requirement: Preserve timestamp precision in the one-day policy
-The expected-value path SHALL use an inclusive absolute elapsed-time limit of 24 hours when both records provide usable timezone-aware timestamps. Otherwise it SHALL use an inclusive absolute difference of one retained source calendar day, disclose date-only precision, and SHALL NOT invent a time or shift a date-only bank record into a guessed timezone. This new path SHALL NOT replace or weaken the existing exact-CAD, inclusive-seven-day mutual-closest policy.
+#### Scenario: One charge within both limits
+- **WHEN** the purchase has stopped waiting, estimate 82.79, and one unclaimed PayPal-mentioning charge of 84.12 exists 2 days away
+- **THEN** the charge links automatically and 84.12 counts instead of the estimate
+
+#### Scenario: Charge is outside a limit
+- **WHEN** the nearest charge is 4 days away or more than 3 percent off
+- **THEN** nothing links automatically and the inbox asks "Did this charge pay for X?" or, when no charge is near, "What did X cost in CAD?"
+
+#### Scenario: Two purchases claim one charge
+- **WHEN** a charge qualifies for two purchases
+- **THEN** neither links automatically and the inbox asks "Did this charge pay for X?" for each purchase
+
+#### Scenario: No charge links
+- **WHEN** a card-converted purchase has stopped waiting and no charge links
+- **THEN** the inbox asks "What did X cost in CAD?", as the inbox specifies
+
+#### Scenario: Protected or linked conflicts
+- **WHEN** an otherwise compatible charge has conflicting protected decisions or allocation/recurrence relationships
+- **THEN** it stays in ambiguity checks and the answer is asked rather than overwriting those decisions
+
+#### Scenario: FX rules are entered, not learned
+- **WHEN** the owner enters an FX rule for a card
+- **THEN** the estimate tightens, and answers alone never create or change an FX rule
+
+#### Scenario: Estimate without a rule
+- **WHEN** the card has no FX rule
+- **THEN** the estimate uses the Bank of Canada rate alone
+
+#### Scenario: Several cards have FX rules
+- **WHEN** more than one card has an FX rule
+- **THEN** each card's near charges are checked against that card's own rule, and the estimate shown before a link uses the rule of the card that last paid this merchant, else the Bank of Canada rate alone
+
+### Requirement: Compare expected charges account by account
+The account-based path SHALL compare each compatible owned account's expected charge with its outgoing bank charges in the same billing currency, using that account's own rule. The 3-day and 3-percent limits SHALL be measured in the charged currency, and the charge SHALL be eligible, unused and free of competing purchase claims. Zero or multiple qualifying charges SHALL go to the inbox question rather than an automatic link.
+
+#### Scenario: Percentage is measured in the charged currency
+- **WHEN** the outgoing account charge is denominated in USD
+- **THEN** its expected and actual values are compared in USD within 3 percent, not by comparing USD and CAD numeric amounts
+
+#### Scenario: Each card is checked against its own rule
+- **WHEN** two cards have different FX rules and each has a near charge
+- **THEN** each charge is compared with the expected value from its own card's rule
+
+### Requirement: Compare percentage limits on integer cents
+Every percentage limit in this change SHALL be compared on integer cents without rounding: |difference| × 100 ≤ percent × expected. This applies to the 3 percent card limit, the 5 percent near-charge offer and the repayment share limit, where a repayment r matches 1/n of an expense's remaining cost c when 100 × |r × n − c| ≤ max(10000 × n, 3 × c).
+
+#### Scenario: Limit falls on a boundary
+- **WHEN** an expected charge of 10000 cents differs by exactly 300 cents
+- **THEN** it is within 3 percent, and a difference of 301 cents is not
+
+#### Scenario: No rounding of the expected amount
+- **WHEN** the expected amount is 3333 cents and the difference is 100 cents
+- **THEN** it is not within 3 percent, because 100 × 100 exceeds 3 × 3333
+
+#### Scenario: Repayment matches an even share
+- **WHEN** an expense has 10000 cents remaining and a repayment of 5100 cents is compared with half of it
+- **THEN** 100 × |5100 × 2 − 10000| = 20000 is within max(20000, 30000), so it matches, while 5200 cents gives 40000 and does not
+
+### Requirement: Preserve timestamp precision in the three-day policy
+The expected-value path SHALL use an inclusive absolute elapsed-time limit of 72 hours when both records provide usable timezone-aware timestamps. Otherwise it SHALL use an inclusive absolute difference of three retained source calendar days, disclose date-only precision, and SHALL NOT invent a time or shift a date-only bank record into a guessed timezone. This path SHALL NOT replace or weaken the exact-CAD, seven-day nearest-on-both-sides policy.
 
 #### Scenario: Timestamp or amount is at a boundary
-- **WHEN** a candidate is exactly 24 hours away with usable timestamps and 49 cents different
-- **THEN** it meets those two automatic limits; a candidate more than 24 hours away or exactly 50 cents different does not
+- **WHEN** a candidate is exactly 72 hours away with usable timestamps and exactly 3 percent off
+- **THEN** it meets both limits; a candidate more than 72 hours away or more than 3 percent off does not
 
 #### Scenario: Bank source contains dates only
 - **WHEN** an outgoing charge lacks a usable timestamp
-- **THEN** the system uses source calendar-day distance, accepts at most one day for the automatic window, and does not fabricate intraday closeness
+- **THEN** the system uses source calendar-day distance, accepts at most three days for the automatic window, and does not fabricate intraday closeness
 
-### Requirement: Confirm reviewed foreign-payment matches atomically
-Review SHALL permit explicit selection of current compatible outgoing charges, including alternatives outside automatic limits. A fresh financial preview SHALL precede confirmation. Confirmation SHALL atomically save one relationship and supported valuation, preserve source identities/metadata, prevent duplicate use and require specific protected bank consent. Protected merchant or linked conflicts SHALL require separate resolution. Learning SHALL require separate consent.
+### Requirement: Link a near charge only by an explicit answer
+When a purchase has no automatic link, the inbox SHALL let the owner pick a current compatible charge, including alternatives outside the automatic limits, or answer that it was something else. Saving the answer SHALL atomically save one link and its supported valuation, preserve source identities and metadata, and prevent duplicate use. Protected merchant or linked conflicts SHALL require separate resolution. Learning SHALL require separate consent.
 
-#### Scenario: User chooses among multiple ranked charges
-- **WHEN** review shows multiple compatible outgoing charges and the user selects one and confirms its current preview
-- **THEN** only that selected relationship is saved, with the manual selection recorded as authority rather than falsely described as an automatic unique match
-- **AND** preview identifies the purchase, incoming bank funds, outgoing charge, native/billed currencies, expectation/rule/rate, actual amount, time/value differences, protection and reporting effects before confirmation
+#### Scenario: User chooses among near charges
+- **WHEN** the question lists several near charges and the owner picks one
+- **THEN** only that link is saved, with the owner's answer recorded as its authority, and the question shows the percent off and days apart for each charge beforehand
 
-#### Scenario: Charge is no longer available at confirmation
-- **WHEN** another operation uses the selected charge or changes a protected relationship after preview
-- **THEN** confirmation conflicts without a partial match, changed rules or duplicate spending
+#### Scenario: Charge is no longer available
+- **WHEN** another operation uses the selected charge before the answer saves
+- **THEN** the answer conflicts without a partial link or duplicate spending and the question is refreshed
+
+#### Scenario: Answer that it was something else
+- **WHEN** the owner answers that the charge did not pay for the purchase
+- **THEN** the pair is rejected and the charge gets its own "What was this PayPal charge?" question
+- **AND** a card-converted purchase gets "What did X cost in CAD?", while a CAD purchase falls back to no charge found, silent and counted at PayPal's CAD amount

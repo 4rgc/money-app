@@ -1,9 +1,9 @@
 import { createApiClient } from "../../lib/api/client.ts"
 import { initialSetup, paypalImportDigest, readImportFile, verifyLedger, type FrozenOperation, type ImportAdapter, type Mapping, type Preview, type Setup } from "./model.ts"
 import type { Account } from "../../lib/api/accounts.ts"
-import type { Transaction } from "../../lib/api/ledger.ts"
+import type { CoveredRange, ImportRange, Transaction } from "../../lib/api/ledger.ts"
 
-type Client = Pick<ReturnType<typeof createApiClient>, "previewImport" | "commitImport" | "transactions" | "accounts" | "createAccount" | "accountCreation" | "importStatus">
+type Client = Pick<ReturnType<typeof createApiClient>, "previewImport" | "commitImport" | "transactions" | "accounts" | "createAccount" | "accountCreation" | "importStatus" | "importRanges">
 type Creation = { name: string; account_type: "regular" | "paypal"; operation_id: string; choice: number; phase: "pending" | "uncertain" | "checking" | "absent" }
 export type ImportsState = {
   setup: Setup; step: number; preview: Preview | null; selected: number[]
@@ -12,6 +12,8 @@ export type ImportsState = {
   accounts: Account[]; accountList: "idle" | "loading" | "ready" | "error"
   accountError: string; accountNotice: string; newAccount: boolean; accountName: string
   creation: Creation | null; existingAccount: Account | null
+  coversEdit: (CoveredRange & { token: string }) | null
+  ranges: ImportRange[]; rangesState: "idle" | "loading" | "ready" | "error"
 }
 
 export class ImportsSessionStore {
@@ -20,6 +22,7 @@ export class ImportsSessionStore {
     busy: null, error: "", notice: "", operation: null,
     accounts: [], accountList: "idle", accountError: "", accountNotice: "",
     newAccount: false, accountName: "", creation: null, existingAccount: null,
+    coversEdit: null, ranges: [], rangesState: "idle",
   }
   private generation = 0
   private fileGeneration = 0
@@ -233,6 +236,21 @@ export class ImportsSessionStore {
       if (generation === this.generation) this.update({ error: "Check the mapping and preview again.", busy: null })
     }
   }
+  covers(): CoveredRange | undefined {
+    const { preview, coversEdit } = this.state
+    if (!preview || preview.adapter === "paypal") return undefined
+    return coversEdit?.token === preview.token ? { from: coversEdit.from, to: coversEdit.to } : preview.covers
+  }
+  setCovers(patch: Partial<CoveredRange>) {
+    const { preview } = this.state
+    if (this.locked || !preview || preview.adapter === "paypal") return
+    this.update({ coversEdit: { ...this.covers()!, ...patch, token: preview.token } })
+  }
+  async loadRanges() {
+    this.update({ rangesState: "loading" })
+    const result = await this.api.importRanges()
+    this.update(result.status === "ok" ? { ranges: result.value, rangesState: "ready" } : { rangesState: "error" })
+  }
   async commit() {
     const { preview, setup, selected, step } = this.state
     if (this.locked || step !== 3 || !preview || preview.already_imported || !selected.length) return
@@ -244,6 +262,7 @@ export class ImportsSessionStore {
     // Synchronous lock precedes every await; token and indices never follow later edits.
     this.locked = true
     const generation = this.generation
+    const covers = this.covers()
     const snapshot = structuredClone({ setup, preview, selected })
     this.update({ busy: "commit", error: "", notice: "" })
     try {
@@ -256,10 +275,11 @@ export class ImportsSessionStore {
       const digest = snapshot.setup.adapter === "paypal" ? await paypalImportDigest(snapshot.setup.account, snapshot.setup.source) : ""
       const operation: FrozenOperation = { ...snapshot, before: before.value, digest }
       this.update({ operation })
-      const result = await this.api.commitImport(snapshot.preview.token, snapshot.selected)
+      const result = await this.api.commitImport(snapshot.preview.token, snapshot.selected, covers)
       if (result.status === "ok" &&
           (snapshot.setup.adapter === "paypal" || result.value.imported === snapshot.selected.length)) {
         this.locked = false
+        void this.loadRanges()
         if (snapshot.setup.adapter === "paypal" && typeof window !== "undefined")
           window.dispatchEvent(new Event("paypal-import-finalized"))
         this.update({ operation: null, busy: null, preview: null, selected: [], step: 0,

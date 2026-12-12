@@ -58,6 +58,7 @@ function fixture() {
       calls.push({ type: "transactions", args: [] })
       return { status: "ok" as const, value: [] }
     },
+    importRanges: async () => ({ status: "ok" as const, value: [] }),
     importStatus: async (account_id: number, digest: string) => {
       calls.push({ type: "status", args: [account_id, digest] })
       return status
@@ -260,7 +261,7 @@ test("PayPal recovery remains locked when the status claims the wrong format or 
   mismatchedPreview.setCommit({ status: "uncertain", message: "unknown" })
   await mismatchedPreview.store.commit()
   mismatchedPreview.api.previewImport = async () => ({
-    status: "ok", value: { token: "wrong-format", already_imported: false, adapter: "generic", rows: [] },
+    status: "ok", value: { token: "wrong-format", already_imported: false, adapter: "generic", rows: [], covers: { from: "2026-01-01", to: "2026-01-31" } },
   })
   await mismatchedPreview.store.recover()
   assert.equal(mismatchedPreview.store.getSnapshot().busy, null)

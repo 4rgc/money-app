@@ -13,7 +13,7 @@ from money.schema import migrate
 _NEW_TABLES = {
     'transfer_pairs', 'confirmed_transaction_type_rules', 'paypal_groups',
     'paypal_group_evidence', 'paypal_events', 'paypal_funding_matches',
-    'paypal_group_problems',
+    'paypal_group_problems', 'import_ranges',
 } | set(currency_storage.TABLES)
 _NEW_TRANSACTION_COLUMNS = {
     'transfer_intent', 'type_rule_id', 'type_rule_revision',

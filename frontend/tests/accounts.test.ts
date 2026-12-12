@@ -29,7 +29,7 @@ function fixture() {
       reads.push(operation_id)
       return { status: "ok", value: { operation_id, account: created } }
     },
-    previewImport: async () => ({ status: "ok" as const, value: { token: "fictional", rows: [], already_imported: false, adapter: "generic" as const } }),
+    previewImport: async () => ({ status: "ok" as const, value: { token: "fictional", rows: [], already_imported: false, adapter: "generic" as const, covers: { from: "2026-01-01", to: "2026-01-31" } } }),
     commitImport: async () => ({ status: "ok" as const, value: { imported: 0 } }),
     transactions: async () => ({ status: "ok" as const, value: [] }),
   }
@@ -67,7 +67,7 @@ test("account client binds exact operation/name, uses stable preview IDs and nev
   assert.equal((await client.createAccount(first.name, token)).status, "ok")
   response = { operation_id: "b".repeat(32), account: first }
   assert.equal((await client.accountCreation(token)).status, "failed")
-  response = { token: "preview", rows: [], already_imported: false, adapter: "generic" }
+  response = { token: "preview", rows: [], already_imported: false, adapter: "generic", covers: { from: "2026-01-01", to: "2026-01-31" } }
   await client.previewImport("fictional", 1, {})
   assert.deepEqual(calls.at(-1)?.body, { source: "fictional", account_id: 1, mapping: {} })
   const count = calls.length

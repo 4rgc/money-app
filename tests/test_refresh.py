@@ -5,6 +5,7 @@ from pathlib import Path
 
 from money import answer_journal, refresh
 from money.ledger import Ledger
+import test_currency_candidates
 import test_paypal_reconciliation
 Base = test_paypal_reconciliation.PayPalReconciliationTests
 del test_paypal_reconciliation
@@ -135,6 +136,32 @@ class FundingRefreshTests(unittest.TestCase):
         self.purchase()
         self.typed_bank()
         self.wipe_and_compare()
+
+
+class CurrencyRefreshTests(unittest.TestCase):
+    setUp = test_currency_candidates.CurrencyCandidateTests.setUp
+    purchase = test_currency_candidates.CurrencyCandidateTests.purchase
+    cad = test_currency_candidates.CurrencyCandidateTests.cad
+
+    def matches(self):
+        return self.db.execute('SELECT purchase_group_id FROM paypal_currency_matches').fetchall()
+
+    def test_rejected_currency_pair_is_not_matched_and_returns_when_undone(self):
+        key = self.purchase()
+        charge = self.cad('2017-01-04', 1360)
+        reject(self.db, f'paypal_group:{key[0]}', f'transaction:{charge}', 'op-1')
+        refresh.refresh(self.db)
+        self.assertEqual(self.matches(), [])
+        rejection = self.db.execute('SELECT id FROM answer_journal').fetchone()[0]
+        with self.db:
+            self.db.execute("INSERT INTO planning_receipts(operation_id,kind,payload_hash,result)"
+                            " VALUES('op-2','answer','h','{}')")
+            self.db.execute("INSERT INTO answer_journal(kind,subject,value,operation_id,undoes_id)"
+                            " VALUES('undo',?,'{}','op-2',?)", (f'paypal_group:{key[0]}', rejection))
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE') if not self.db.in_transaction else None
+            refresh.refresh(self.db)
+        self.assertEqual(len(self.matches()), 1)
 
 
 del Base

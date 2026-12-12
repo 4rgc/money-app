@@ -89,7 +89,9 @@ class Reporting:
             AND NOT EXISTS(SELECT 1 FROM paypal_funding_matches m WHERE m.transaction_id=t.id)
             AND NOT EXISTS(SELECT 1 FROM currency_sources s JOIN paypal_currency_matches c
                 ON c.outgoing_source_id=s.id WHERE s.transaction_id=t.id)''')]
-        return {'imports': imports, 'unresolved': unresolved, 'conflicts': conflicts,
+        rate_unavailable = [row[0] for row in self.db.execute(
+            "SELECT date FROM transactions WHERE cad_basis='unavailable'")]
+        return {'imports': imports, 'unresolved': unresolved, 'rate_unavailable': rate_unavailable, 'conflicts': conflicts,
                 'overlap': overlap + overlap_periods, 'cad_unavailable': cad_unavailable,
                 'native_review': native_review}
 
@@ -111,6 +113,8 @@ class Reporting:
                 'paypal_cad_unavailable_count': len(unavailable),
                 'paypal_cad_unavailable_by_currency': {code: unavailable.count(code)
                                                        for code in sorted(set(unavailable))},
+                'foreign_rate_unavailable_count': sum(
+                    not selected or value.startswith(selected + '-') for value in data['rate_unavailable']),
                 'paypal_native_review_count': sum(not selected or value.startswith(selected + '-')
                                                   for value in data['native_review']),
                 'unreviewed_count': len(pending), 'omitted_count': omitted,
@@ -220,7 +224,7 @@ class Reporting:
             summary = {key: coverage[key] for key in (
                 'unreviewed_count', 'omitted_count', 'unknown_import_count',
                 'paypal_unresolved_count', 'paypal_overlap_count', 'paypal_cad_unavailable_count',
-                'paypal_native_review_count')}
+                'paypal_native_review_count', 'foreign_rate_unavailable_count')}
             summary.update(categories=dict(categories), total_cents=sum(categories.values()),
                 category_review_count=sum(row['kind'] == 'expense' for row in pending),
                 incomplete=bool(any(summary.values())), mode='actual',

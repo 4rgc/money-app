@@ -86,7 +86,7 @@ class _Calculation:
                 s.revision source_revision,s.transaction_id,t.description,t.kind,t.review_version
             FROM currency_sources s JOIN accounts a ON a.id=s.account_id AND a.account_type='regular'
             LEFT JOIN transactions t ON t.id=s.transaction_id
-            WHERE s.amount_minor<0
+            WHERE s.amount_minor<0 AND COALESCE(t.cad_basis,'')!='unavailable'
               AND NOT EXISTS(SELECT 1 FROM paypal_currency_matches m WHERE m.outgoing_source_id=s.id)'''):
             if row['transaction_id'] is None or (row['transaction_id'] not in used_transactions
                                                   and row['kind'] in ('expense', 'unreviewed')):

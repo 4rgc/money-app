@@ -35,7 +35,7 @@ class NativeCurrencyHTTPTests(PayPalHTTPFixture, unittest.TestCase):
         self.assertEqual(next(p for p in problems['problems'] if p['id'] == group_id)['problem_kind'],
                          'missing_cad_evidence')
 
-    def test_native_bank_http_import_never_invents_a_cad_transaction(self):
+    def test_native_bank_http_import_never_invents_a_cad_value_without_a_rate(self):
         status, created = self.request('POST', '/api/accounts', {
             'name': 'Fictional native HTTP card', 'operation_id': 'b' * 32})
         self.assertEqual(status, 200)
@@ -49,7 +49,9 @@ class NativeCurrencyHTTPTests(PayPalHTTPFixture, unittest.TestCase):
             'token': preview['token'], 'selected': [0]}), (200, {'imported': 1}))
         status, transactions = self.request('GET', '/api/transactions')
         self.assertEqual(status, 200)
-        self.assertFalse(any(row['account'] == created['account']['name'] for row in transactions))
+        rows = [row for row in transactions if row['account'] == created['account']['name']]
+        self.assertEqual([(r['amount_cents'], r['cad_basis'], r['original_currency'], r['original_amount_minor'])
+                          for r in rows], [(0, 'unavailable', 'USD', -1649)])
 
     def test_historical_source_currency_http_requires_exact_preview_and_confirmation(self):
         status, created = self.request('POST', '/api/accounts', {

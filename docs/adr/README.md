@@ -21,3 +21,4 @@ Format: `NNNN-short-title.md` with `Status`, `Date`, `Decision`, `Why`, `Revisit
 | [0013](0013-versioned-migrations.md) | Schema changes are versioned atomic migrations; live upgrades need a private backup and approval |
 | [0014](0014-backup-and-staged-restore.md) | Backups use SQLite's backup mechanism; restores are staged and validated before activation |
 | [0015](0015-agent-merge-gates.md) | Agent merges pass hard gates from `main` and two app reviewers; issue labels are not a trust boundary |
+| [0021](0021-agent-approvals-check.md) | Agent approvals are a check from `main`; owner-only paths need the owner as code owner |

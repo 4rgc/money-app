@@ -9,7 +9,7 @@ Read README.md and GLOSSARY.md first. Product source: openspec/changes/build-bud
 This file is a map. Open the page that owns the task:
 
 - Building blocks (read before adding or changing code; reuse what exists and read its ADRs first): [docs/primitives.md](docs/primitives.md)
-- Architecture decisions (read before proposing a big change; write an ADR instead of putting the decision in an OpenSpec design): [docs/adr/](docs/adr/README.md)
+- Architecture decisions (read before proposing a big change; write an ADR instead of putting the decision in an OpenSpec design): [docs/adr/](docs/adr/README.md); rules for writing or superseding one: [docs/adr/AGENTS.md](docs/adr/AGENTS.md)
 - Running the app and proving a change on fictional data: [control-money-app skill](.agents/skills/control-money-app/SKILL.md), screens and routes in [docs/feature-map.md](docs/feature-map.md)
 - Risk tiers, who merges, and what agents must not do: [docs/agents/risk-tiers.md](docs/agents/risk-tiers.md)
 - Shipping a PR: [ship-pr skill](.agents/skills/ship-pr/SKILL.md)

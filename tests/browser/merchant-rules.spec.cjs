@@ -7,6 +7,9 @@ test('a correction is transaction-local until the user explicitly saves an exact
   const purchase = row(page, 'Fictional shop #8');
   await purchase.getByLabel('Category', {exact: true}).fill('Shopping');
   await purchase.getByRole('button', {name: 'Save', exact: true}).click();
+  await expect(page.locator('#notice')).toHaveText('Transaction saved.');
+  // Save re-renders every row after reloading the report; a rule status written before that is wiped.
+  await expect(page.locator('#report-status')).toContainText('Showing');
   await expect(purchase.getByLabel('Category', {exact: true})).toHaveValue('Shopping');
   await purchase.getByRole('button', {name: 'Save exact-description rule'}).click();
   await expect(purchase.getByRole('status', {name: 'Rule save status'})).toHaveText('Saved exact-description rule.');
